@@ -39,4 +39,13 @@ describe('buildShareMessage()', () => {
     expect(message).toContain('We’d love to celebrate with you on');
     expect(message).not.toContain('at our Celebration');
   });
+
+  it('includes the guest password for private registries', () => {
+    const message = buildShareMessage({
+      ...baseConfig,
+      privateRegistry: true,
+      accessPassword: 'baby123'
+    }, 'https://cherishwish.com/r/chanel-nicholas');
+    expect(message).toContain('Guest password: baby123');
+  });
 });

@@ -540,7 +540,13 @@ function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
                   <label className="field-label" htmlFor="s-guest-pw">Guest password</label>
                   <input id="s-guest-pw" type="password" className="input" value={guestPw} onChange={(e) => setGuestPw(e.target.value)}
                     placeholder={config.accessPasswordSet ? 'Leave blank to keep the current password' : 'At least 4 characters'} />
-                  {config.accessPasswordSet && <p className="field-hint">A guest password is already set.</p>}
+                  {config.accessPasswordSet && (
+                    <p className="field-hint">
+                      {config.guestPassword
+                        ? <>Current guest password: <strong>{config.guestPassword}</strong></>
+                        : 'A guest password is already set. Enter it again if you want it included in share messages.'}
+                    </p>
+                  )}
                 </div>
               </div>
             )}

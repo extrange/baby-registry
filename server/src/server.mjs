@@ -221,7 +221,10 @@ function notifyAdmin(registry, subject, lines) {
   void sendEmail({
     to,
     subject: `${subject} · ${registryTitle(registry)}`,
-    text
+    heading: subject,
+    text,
+    ctaText: 'Manage registry',
+    ctaUrl: `${SITE_URL}/r/${registry.slug}/admin`
   });
 }
 
@@ -231,7 +234,7 @@ function persist(registry) {
 }
 
 function safeRegistry(registry) {
-  const { adminPasswordHash: _adminHash, accessPasswordHash: _accessHash, passwordReset: _reset, ...safe } = registry;
+  const { adminPasswordHash: _adminHash, accessPasswordHash: _accessHash, guestPassword: _guestPassword, passwordReset: _reset, ...safe } = registry;
   return {
     ...safe,
     hasAdminPassword: !!registry.adminPasswordHash,
@@ -578,6 +581,7 @@ app.post('/api/registries', (req, res) => {
     createdAt: new Date().toISOString(),
     adminPasswordHash: hashPassword(adminPassword),
     accessPasswordHash: accessPassword ? hashPassword(accessPassword) : '',
+    guestPassword: accessPassword,
     config,
     items,
     claims: [],
@@ -695,6 +699,9 @@ app.post('/api/registries/:slug/wishes', requireRegistryAccess, (req, res) => {
     void sendEmail({
       to: email,
       subject: `Your wish for ${registryTitle(registry)}`,
+      heading: 'Your wish has been sent',
+      ctaText: 'View registry',
+      ctaUrl: `${SITE_URL}/r/${registry.slug}`,
       text: [
         `Thank you for sending a wish${name ? `, ${name}` : ''}.`,
         '',
@@ -750,6 +757,9 @@ app.post('/api/registries/:slug/rsvp', requireRegistryAccess, (req, res) => {
     void sendEmail({
       to: email,
       subject: `Your RSVP for ${registryTitle(registry)}`,
+      heading: 'Your RSVP is recorded',
+      ctaText: 'View registry',
+      ctaUrl: `${SITE_URL}/r/${registry.slug}`,
       text: [
         `Thank you for your RSVP${name ? `, ${name}` : ''}.`,
         '',
@@ -838,6 +848,9 @@ app.post('/api/registries/:slug/claim', requireRegistryAccess, (req, res) => {
     void sendEmail({
       to: guestEmail,
       subject: pathMode === 'A' ? `Thank you for gifting ${item.title}` : 'Thank you for your contribution',
+      heading: pathMode === 'A' ? 'Thank you for your gift' : 'Thank you for your contribution',
+      ctaText: 'View registry',
+      ctaUrl: `${SITE_URL}/r/${registry.slug}`,
       text: [
         `Thank you${name ? `, ${name}` : ''}.`,
         '',
@@ -898,6 +911,9 @@ app.post('/api/registries/:slug/admin/forgot-password', async (req, res) => {
     await sendEmail({
       to: adminEmail,
       subject: 'Reset your Cherish Wish admin password',
+      heading: 'Reset your admin password',
+      ctaText: 'Reset password',
+      ctaUrl: resetUrl,
       text: [
         'A password reset was requested for your Cherish Wish registry.',
         '',
@@ -1085,7 +1101,11 @@ app.delete('/api/registries/:slug/admin/rsvps/:id', requireTenantAdmin, (req, re
 });
 
 app.get('/api/registries/:slug/admin/config', requireTenantAdmin, (req, res) => {
-  res.json({ ...req.registry.config, accessPasswordSet: !!req.registry.accessPasswordHash });
+  res.json({
+    ...req.registry.config,
+    accessPasswordSet: !!req.registry.accessPasswordHash,
+    guestPassword: req.registry.guestPassword || ''
+  });
 });
 
 app.put('/api/registries/:slug/admin/config', requireTenantAdmin, (req, res) => {
@@ -1156,6 +1176,7 @@ app.put('/api/registries/:slug/admin/config', requireTenantAdmin, (req, res) => 
   if ('accessPassword' in b) {
     const pw = String(b.accessPassword || '');
     registry.accessPasswordHash = pw ? hashPassword(pw) : '';
+    registry.guestPassword = pw;
     clearSessions((s) => s.slug === registry.slug && s.kind === 'visitor');
   }
 
@@ -1186,12 +1207,16 @@ app.post('/api/registries/:slug/admin/email-owner', requireTenantAdmin, async (r
     '',
     `Registry link: ${SITE_URL}/r/${registry.slug}`,
     `Admin link: ${SITE_URL}/r/${registry.slug}/admin`,
+    ...(registry.guestPassword ? ['', `Guest password: ${registry.guestPassword}`] : []),
     '',
     'Keep your admin password safe.'
   ].join('\n');
   const sent = await sendEmail({
     to: email,
     subject: 'Your Cherish Wish registry details',
+    heading: 'Your registry details',
+    ctaText: 'Open registry',
+    ctaUrl: `${SITE_URL}/r/${registry.slug}`,
     text: summary || fallback
   });
   if (!sent.sent) return res.status(502).json({ error: 'Could not send that email right now.' });

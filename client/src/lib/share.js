@@ -25,6 +25,11 @@ export function buildShareMessage(config, publicUrl) {
     lines.push(`We’d love to celebrate with you${eventName} on ${formatDateTime(config.eventDate)}${place}.`, '');
   }
 
+  const guestPassword = config.guestPassword || config.accessPassword || '';
+  if ((config.privateRegistry || config.accessPasswordSet) && guestPassword) {
+    lines.push(`Guest password: ${guestPassword}`, '');
+  }
+
   lines.push(
     'You can view our registry here:',
     publicUrl,
@@ -56,6 +61,11 @@ export function buildOwnerSummary(config, publicUrl, adminUrl) {
     lines.push(`Born on: ${formatDate(config.birthDate)}`, '');
   } else if (config.dueDate) {
     lines.push(`Due date: ${formatDate(config.dueDate)}`, '');
+  }
+
+  const guestPassword = config.guestPassword || config.accessPassword || '';
+  if ((config.privateRegistry || config.accessPasswordSet) && guestPassword) {
+    lines.push(`Guest password: ${guestPassword}`, '');
   }
 
   lines.push(

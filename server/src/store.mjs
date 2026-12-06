@@ -175,6 +175,18 @@ export function seedItems() {
       image: 'https://down-sg.img.susercontent.com/file/sg-11134207-825ad-mvoc5u1rv9c449',
       priceSGD: 11.63, needed: 1, link: 'https://s.shopee.sg/5AubTf6x0f',
       note: 'One pack with two soft hooded towels.' },
+    { id: 'facecloth-burp-set', category: 'stocking-stuffers', title: 'Baby Facecloth & Burp Cloth Set (5 pcs)',
+      image: 'https://down-sg.img.susercontent.com/file/ed53e501b7caf45fd6602091621a3d39',
+      priceSGD: 8.20, needed: 1, link: 'https://s.shopee.sg/LpM5q1nNJ',
+      note: 'Five soft cotton facecloths for baths, burping and everyday cleanups.' },
+    { id: 'silicone-ball-teether', category: 'playtime', title: 'Silicone Ball Rattle & Teether',
+      image: 'https://down-sg.img.susercontent.com/file/sg-11134201-823oe-mp4ig0y7m9e34d',
+      priceSGD: 9.63, needed: 1, link: 'https://s.shopee.sg/1gKjh0i7IB',
+      note: 'Sensory ball rattle and teether for little hands.' },
+    { id: 'rotho-baby-bath-tub', category: 'sleigh', title: 'Rotho Babydesign Bath Tub (TOP Series)',
+      image: 'https://down-sg.img.susercontent.com/file/5f053b453fe260324a0e2309af478879',
+      priceSGD: 35.37, needed: 1, link: 'https://s.shopee.sg/2VtqxWz80N',
+      note: 'Ergonomic baby bath tub in seven colour choices.' },
     { id: 'kodomo-bath-wash', category: 'stocking-stuffers', title: 'Kodomo Baby Bath Wash (1L)',
       image: 'https://down-sg.img.susercontent.com/file/sg-11134207-825a6-mtgtko9t23nn48',
       priceSGD: 7.64, needed: 2, link: 'https://s.shopee.sg/60TiRtV4En',
@@ -191,6 +203,10 @@ export function seedItems() {
       image: 'https://down-sg.img.susercontent.com/file/sg-11134207-8259w-mtex2omcptzd6f',
       priceSGD: 14.95, needed: 3, link: 'https://s.shopee.sg/40ie4R6pkH',
       note: 'Soft newborn diapers for the first weeks.' },
+    { id: 'applecrumby-newborn-diapers', category: 'stocking-stuffers', title: 'Applecrumby AirPlus Overnight Newborn Diapers (4 packs, Mini)',
+      image: 'https://down-sg.img.susercontent.com/file/sg-11134207-7rdyv-md027rlwmgtzfe',
+      priceSGD: 16.90, needed: 1, link: 'https://s.shopee.sg/40ieYtDrA1',
+      note: 'Four mini packs of chlorine-free overnight newborn diapers.' },
     { id: 'kodomo-bottle-cleanser', category: 'stocking-stuffers', title: 'KODOMO Cleanser for Baby Bottle & Accessories 750ml',
       image: 'https://down-sg.img.susercontent.com/file/sg-11134207-7rcfd-ls6to4vwjcbu4f',
       priceSGD: 11.90, needed: 1, link: 'https://s.shopee.sg/60TiSVTk12',
@@ -316,6 +332,7 @@ export function normalizeRegistry(registry, fallbackSlug = 'our-baby') {
     || registry.config.adminPasswordHash
     || hashPassword(crypto.randomBytes(32).toString('hex'));
   registry.accessPasswordHash = typeof registry.accessPasswordHash === 'string' ? registry.accessPasswordHash : '';
+  registry.guestPassword = typeof registry.guestPassword === 'string' ? registry.guestPassword : '';
   delete registry.config.adminPasswordHash;
 
   registry.items = Array.isArray(registry.items) ? registry.items : [];

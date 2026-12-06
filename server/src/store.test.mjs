@@ -16,7 +16,7 @@ describe('multi-registry store', () => {
   it('seeds the standard gift list with working details', () => {
     const items = seedItems();
     const ids = new Set(items.map((i) => i.id));
-    expect(items).toHaveLength(15);
+    expect(items).toHaveLength(19);
     expect(ids.size).toBe(items.length);
     expect(items.some((i) => i.wildcard)).toBe(false);
     expect(items.every((i) => i.link.startsWith('https://'))).toBe(true);
@@ -34,7 +34,7 @@ describe('standard suggested lists', () => {
     const meta = defaultMeta();
     expect(meta.defaultSuggestedListId).toBe(DEFAULT_SUGGESTED_LIST_ID);
     expect(meta.suggestedLists).toHaveLength(1);
-    expect(meta.suggestedLists[0].items).toHaveLength(15);
+    expect(meta.suggestedLists[0].items).toHaveLength(19);
   });
 
   it('migrates the old single suggestedItems array', () => {
@@ -116,6 +116,7 @@ describe('normalizeRegistry()', () => {
     expect(registry.config.emailNotifications).toBe(false);
     expect(registry.config.suggestedListId).toBe(DEFAULT_SUGGESTED_LIST_ID);
     expect(registry.config.wishBackdrop).toBe('');
+    expect(registry.guestPassword).toBe('');
     expect(registry.wishes).toEqual([]);
     expect(registry.rsvps).toEqual([]);
     expect(registry.adminPasswordHash).toMatch(/^scrypt\$/);
