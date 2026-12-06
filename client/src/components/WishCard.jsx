@@ -30,9 +30,7 @@ export default function WishCard({ item, claimed, onGift }) {
       <div className="card-body">
         <h3 className="card-title">{item.title}</h3>
         {item.note && <p className="card-note">{item.note}</p>}
-        {item.wildcard ? (
-          <p className="card-note">Chip in any amount and we’ll choose something lovely, or pick a surprise yourself.</p>
-        ) : needed > 1 ? (
+        {!item.wildcard && needed > 1 ? (
           <div className="card-meta-row">
             <span className="card-qty">{remaining} of {needed} available</span>
           </div>
