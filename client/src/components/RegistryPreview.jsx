@@ -1,4 +1,4 @@
-import { assetUrl } from '../api.js';
+import { assetUrl, PUBLIC_SITE_URL } from '../api.js';
 import { countdownTo, eventTypeLabel, formatDate, registryTitle } from '../lib/helpers.js';
 import { themeStyle } from '../lib/theme.js';
 import { backdropPanelStyle, hasBackdrop as backdropExists, isLogoBackdrop } from '../lib/backdrops.js';
@@ -20,6 +20,9 @@ const PREVIEW_GIFTS = [
 ];
 
 export default function RegistryPreview({ form, wishes = DEFAULT_WISHES, variant = 'live', slug = 'your-baby' }) {
+  const previewHost = (() => {
+    try { return new URL(PUBLIC_SITE_URL).host; } catch { return window.location.host; }
+  })();
   const previewForm = {
     ...form,
     motherName: form.motherName?.trim() || 'Mummy',
@@ -49,7 +52,7 @@ export default function RegistryPreview({ form, wishes = DEFAULT_WISHES, variant
         <span className="preview-dot" />
         <span className="preview-dot" />
         <span className="preview-dot" />
-        <span className="preview-url">{window.location.host}/r/{slug}</span>
+        <span className="preview-url">{previewHost}/r/{slug}</span>
       </div>
 
       <div className="preview-page">

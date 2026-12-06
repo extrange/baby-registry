@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createRegistry, setAdminTokenForSlug } from './api.js';
+import { checkSlug, createRegistry, PUBLIC_SITE_URL, setAdminTokenForSlug, tenantAdminApi } from './api.js';
 import { isValidSlug, slugify } from './lib/helpers.js';
 import { DEFAULT_THEME_COLOR } from './lib/theme.js';
 import { buildOwnerSummary, buildOwnerSubject } from './lib/share.js';
@@ -50,24 +50,88 @@ function fromLocalInput(value) {
   return `${base}+08:00`;
 }
 
+const FIELD_FOR_KEY = {
+  motherName: 'c-mother',
+  fatherName: 'c-father',
+  slug: 'c-slug',
+  dueDate: 'c-due',
+  birthDate: 'c-birth',
+  eventDate: 'c-event-date',
+  accessPassword: 'c-guest-pw',
+  adminPassword: 'c-admin-pw',
+  adminPasswordConfirm: 'c-admin-pw2'
+};
+
+const validEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
+
 export default function CreateApp() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [slugTouched, setSlugTouched] = useState(false);
+  const [slugCheck, setSlugCheck] = useState({ state: 'idle', suggestion: '' });
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [scrollTarget, setScrollTarget] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState(null);
-  const [copied, setCopied] = useState('');
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState('');
+  const [emailStatus, setEmailStatus] = useState('');
+  const [emailSaving, setEmailSaving] = useState(false);
+  const [notifyEmail, setNotifyEmail] = useState(true);
 
   useEffect(() => {
     document.title = 'Cherish Wish — Create a registry';
   }, []);
 
   const previewSlug = form.slug || slugify(`${form.motherName}-${form.fatherName}`) || 'your-baby';
-  const slugOk = isValidSlug(previewSlug);
+  const slugFormatOk = isValidSlug(previewSlug);
+
+  useEffect(() => {
+    if (!slugFormatOk) {
+      setSlugCheck({ state: 'invalid', suggestion: '', slug: previewSlug });
+      return undefined;
+    }
+    let cancelled = false;
+    setSlugCheck({ state: 'checking', suggestion: '', slug: previewSlug });
+    const timer = setTimeout(async () => {
+      try {
+        const res = await checkSlug(previewSlug);
+        if (!cancelled) {
+          setSlugCheck({
+            state: res.available ? 'available' : 'taken',
+            suggestion: res.suggestion || '',
+            slug: previewSlug
+          });
+        }
+      } catch {
+        if (!cancelled) setSlugCheck({ state: 'unknown', suggestion: '', slug: previewSlug });
+      }
+    }, 450);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [previewSlug, slugFormatOk]);
+
+  useEffect(() => {
+    if (!scrollTarget) return;
+    const target = document.getElementById(scrollTarget);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (typeof target.focus === 'function') target.focus({ preventScroll: true });
+    }
+    setScrollTarget('');
+  }, [scrollTarget]);
+
+  const clearError = (id) => {
+    setFieldErrors((current) => {
+      if (!current[id]) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  };
 
   const setField = (key, value) => {
+    const fieldId = FIELD_FOR_KEY[key];
+    if (fieldId) clearError(fieldId);
     setForm((prev) => {
       const next = { ...prev, [key]: value };
       if (!slugTouched && (key === 'motherName' || key === 'fatherName')) {
@@ -87,22 +151,47 @@ export default function CreateApp() {
 
   const setSlug = (value) => {
     setSlugTouched(true);
+    clearError('c-slug');
     setForm((prev) => ({ ...prev, slug: value.toLowerCase().replace(/[^a-z0-9-]/g, '') }));
   };
 
-  const copyText = async (text, key) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(key);
-      setTimeout(() => setCopied((current) => (current === key ? '' : current)), 1800);
-    } catch { /* clipboard unavailable */ }
+  const failFields = (errors, message = 'Please complete the highlighted fields.') => {
+    setFieldErrors(errors);
+    setError(message);
+    const first = Object.keys(errors)[0];
+    if (first) setScrollTarget(first);
   };
 
-  const emailInfo = (message) => {
+  const sendCopy = async (message) => {
     setEmailError('');
-    if (!email.includes('@')) return setEmailError('Enter a valid email address.');
-    const subject = buildOwnerSubject();
-    window.location.href = `mailto:${encodeURIComponent(email.trim())}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+    setEmailStatus('');
+    if (!validEmail(email)) return setEmailError('Enter a valid email address.');
+    if (!created) return undefined;
+    const address = email.trim();
+    setEmailSaving(true);
+    try {
+      const adminApi = tenantAdminApi(created.slug);
+      await adminApi.put('/config', {
+        adminEmail: address,
+        emailNotifications: notifyEmail
+      });
+      try {
+        await adminApi.post('/email-owner', { email: address, summary: message });
+        setEmailStatus(`A copy is on its way to ${address}.`);
+      } catch (err) {
+        if (err.status === 503 || err.status === 502) {
+          const subject = buildOwnerSubject();
+          window.location.href = `mailto:${encodeURIComponent(address)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+          setEmailStatus('Saved. Opening your mail app to send the copy.');
+        } else {
+          throw err;
+        }
+      }
+    } catch (err) {
+      setEmailError(err.message || 'Could not save your email right now.');
+    } finally {
+      setEmailSaving(false);
+    }
   };
 
   const uploadBackdrop = async (file) => {
@@ -126,29 +215,41 @@ export default function CreateApp() {
   const submit = async (event) => {
     event.preventDefault();
     setError('');
+    setFieldErrors({});
+
+    const errors = {};
+    let message = '';
+    const addError = (id, text) => {
+      errors[id] = true;
+      if (!message) message = text;
+    };
+
     if (!form.motherName.trim() && !form.fatherName.trim()) {
-      return setError('Add at least one parent name.');
+      addError('c-mother', 'Add at least one parent name.');
+      addError('c-father', 'Add at least one parent name.');
     }
-    if (!slugOk) {
-      return setError('Registry URLs use 3–60 lowercase letters, numbers or hyphens.');
+    if (!slugFormatOk) addError('c-slug', 'Registry URLs use 3–60 lowercase letters, numbers or hyphens.');
+    if (form.mode === 'expecting' && !form.dueDate) addError('c-due', 'Add an estimated due date, or choose “Baby just born”.');
+    if (form.mode === 'born' && !form.birthDate) addError('c-birth', 'Add the baby’s birthday.');
+    if (form.eventEnabled && !form.eventDate) addError('c-event-date', 'Add a date for the celebration, or turn the event off.');
+    if (form.privateRegistry && form.accessPassword.length < 4) addError('c-guest-pw', 'Add a guest password of at least 4 characters, or uncheck the private registry option.');
+    if (form.adminPassword.length < 6) addError('c-admin-pw', 'Admin password must be at least 6 characters.');
+    if (form.adminPassword !== form.adminPasswordConfirm) addError('c-admin-pw2', 'The admin passwords don’t match.');
+
+    if (Object.keys(errors).length) {
+      return failFields(errors, message);
     }
-    if (form.mode === 'expecting' && !form.dueDate) {
-      return setError('Add an estimated due date, or choose “Baby just born”.');
+
+    let liveSlug = slugCheck;
+    if (liveSlug.state !== 'available' || liveSlug.slug !== previewSlug) {
+      try {
+        const res = await checkSlug(previewSlug);
+        liveSlug = { state: res.available ? 'available' : 'taken', suggestion: res.suggestion || '', slug: previewSlug };
+        setSlugCheck(liveSlug);
+      } catch { /* submit anyway — the server will pick a safe slug */ }
     }
-    if (form.mode === 'born' && !form.birthDate) {
-      return setError('Add the baby’s birthday.');
-    }
-    if (form.eventEnabled && !form.eventDate) {
-      return setError('Add a date for the celebration, or turn the event off.');
-    }
-    if (form.privateRegistry && form.accessPassword.length < 4) {
-      return setError('Add a guest password of at least 4 characters, or uncheck the private registry option.');
-    }
-    if (form.adminPassword.length < 6) {
-      return setError('Admin password must be at least 6 characters.');
-    }
-    if (form.adminPassword !== form.adminPasswordConfirm) {
-      return setError('The admin passwords don’t match.');
+    if (liveSlug.state === 'taken') {
+      return failFields({ 'c-slug': true }, `That registry URL is already taken. Try ${liveSlug.suggestion || 'a different URL'}.`);
     }
 
     setBusy(true);
@@ -172,9 +273,12 @@ export default function CreateApp() {
     }
   };
 
+  const inputClass = (id) => `input${fieldErrors[id] ? ' input-error' : ''}`;
+
   if (created) {
-    const publicUrl = `${window.location.origin}${created.publicPath}`;
-    const adminUrl = `${window.location.origin}${created.adminPath}`;
+    const site = PUBLIC_SITE_URL || window.location.origin;
+    const publicUrl = `${site}${created.publicPath}`;
+    const adminUrl = `${site}${created.adminPath}`;
     const ownerSummary = buildOwnerSummary(form, publicUrl, adminUrl);
 
     return (
@@ -208,21 +312,29 @@ export default function CreateApp() {
                 : 'This registry is public, so anyone with the link can view it.'}
             </p>
             <textarea className="textarea success-share-text" readOnly value={ownerSummary} rows={10} />
-            <div className="success-share-actions">
-              <button type="button" className="btn-mini" onClick={() => copyText(ownerSummary, 'message')}>
-                {copied === 'message' ? 'Copied' : 'Copy details'}
-              </button>
+
+            <div className="success-email-block">
+              <label className="field-label" htmlFor="success-email">Your admin email</label>
               <div className="success-email-row">
-                <input type="email" className="input" placeholder="Your email" value={email}
+                <input id="success-email" type="email" className="input" placeholder="you@example.com" value={email}
                   onChange={(e) => setEmail(e.target.value)} />
-                <button type="button" className="btn-ghost" onClick={() => emailInfo(ownerSummary)}>Email me a copy</button>
+                <button type="button" className="btn-primary success-email-button" onClick={() => sendCopy(ownerSummary)} disabled={emailSaving}>
+                  {emailSaving ? 'Saving…' : 'Email me a copy'}
+                </button>
               </div>
+              <label className="check-row" style={{ marginTop: 10 }}>
+                <input type="checkbox" checked={notifyEmail} onChange={(e) => setNotifyEmail(e.target.checked)} />
+                <span>Email me when someone sends a wish, RSVP or gift</span>
+              </label>
+              <p className="field-hint">We’ll save this address for future registry notifications. You can change it later in Settings.</p>
+              {emailStatus && <p className="admin-success" style={{ margin: '8px 0 0' }}>{emailStatus}</p>}
+              {emailError && <div className="admin-error" style={{ marginTop: 8 }}>{emailError}</div>}
             </div>
-            {emailError && <div className="admin-error" style={{ marginTop: 8 }}>{emailError}</div>}
           </div>
 
           <div className="success-next">
-            <a className="btn-primary" href={created.adminPath}>Open admin &amp; finish setup</a>
+            <a className="btn-primary" href={publicUrl}>View registry site</a>
+            <a className="btn-ghost" href={`${adminUrl}?tab=items`}>Manage / add registry items</a>
           </div>
         </main>
       </div>
@@ -308,19 +420,36 @@ export default function CreateApp() {
             <section className="create-section">
               <h2>1. The family</h2>
               <div className="form-grid">
-                <div><label className="field-label" htmlFor="c-mother">Mother’s name</label><input id="c-mother" className="input" value={form.motherName} onChange={(e) => setField('motherName', e.target.value)} placeholder="e.g. Aurora" /></div>
-                <div><label className="field-label" htmlFor="c-father">Father’s name</label><input id="c-father" className="input" value={form.fatherName} onChange={(e) => setField('fatherName', e.target.value)} placeholder="e.g. Elias" /></div>
+                <div><label className="field-label" htmlFor="c-mother">Mother’s name</label><input id="c-mother" className={inputClass('c-mother')} value={form.motherName} onChange={(e) => setField('motherName', e.target.value)} placeholder="e.g. Aurora" aria-invalid={!!fieldErrors['c-mother']} /></div>
+                <div><label className="field-label" htmlFor="c-father">Father’s name</label><input id="c-father" className={inputClass('c-father')} value={form.fatherName} onChange={(e) => setField('fatherName', e.target.value)} placeholder="e.g. Elias" aria-invalid={!!fieldErrors['c-father']} /></div>
                 <div><label className="field-label" htmlFor="c-baby">Baby’s name (optional)</label><input id="c-baby" className="input" value={form.babyName} onChange={(e) => setField('babyName', e.target.value)} placeholder="Used in the baby registry heading" /></div>
               </div>
 
               <label className="field-label" htmlFor="c-slug">Registry URL</label>
-              <div className="url-preview">
-                <span>{window.location.origin}/r/</span>
-                <input id="c-slug" value={form.slug} onChange={(e) => setSlug(e.target.value)} placeholder="aurora-elias" />
+              <div className={`url-preview ${fieldErrors['c-slug'] ? 'input-error' : ''}`}>
+                <span>{PUBLIC_SITE_URL || window.location.origin}/r/</span>
+                <input id="c-slug" value={form.slug} onChange={(e) => setSlug(e.target.value)} placeholder="aurora-elias" aria-invalid={!!fieldErrors['c-slug']} />
               </div>
-              <p className={`field-hint ${slugOk ? '' : 'field-hint-error'}`}>
-                {slugOk ? `Your registry will live at /r/${previewSlug}. If that URL is taken, we’ll add a number.` : 'Use 3–60 lowercase letters, numbers or hyphens.'}
-              </p>
+              <div className="slug-status">
+                {!slugFormatOk ? (
+                  <p className="field-hint field-hint-error">Use 3–60 lowercase letters, numbers or hyphens.</p>
+                ) : slugCheck.state === 'checking' ? (
+                  <p className="field-hint">Checking whether /r/{previewSlug} is available…</p>
+                ) : slugCheck.state === 'taken' ? (
+                  <p className="field-hint field-hint-error">
+                    /r/{previewSlug} is already taken.{' '}
+                    {slugCheck.suggestion && (
+                      <button type="button" className="slug-suggestion" onClick={() => setSlug(slugCheck.suggestion)}>
+                        Use /r/{slugCheck.suggestion}
+                      </button>
+                    )}
+                  </p>
+                ) : slugCheck.state === 'available' ? (
+                  <p className="field-hint field-hint-ok">Available — your registry will live at /r/{previewSlug}.</p>
+                ) : (
+                  <p className="field-hint">We’ll confirm the URL when you submit.</p>
+                )}
+              </div>
             </section>
 
             <section className="create-section">
@@ -340,7 +469,7 @@ export default function CreateApp() {
                 <div className="form-grid" style={{ marginTop: 12 }}>
                   <div>
                     <label className="field-label" htmlFor="c-due">Estimated due date</label>
-                    <input id="c-due" type="date" className="input" value={form.dueDate} onChange={(e) => setField('dueDate', e.target.value)} />
+                    <input id="c-due" type="date" className={inputClass('c-due')} value={form.dueDate} onChange={(e) => setField('dueDate', e.target.value)} aria-invalid={!!fieldErrors['c-due']} />
                     <p className="field-hint">Powers the countdown to baby on the landing page.</p>
                   </div>
                 </div>
@@ -348,7 +477,7 @@ export default function CreateApp() {
                 <div className="form-grid" style={{ marginTop: 12 }}>
                   <div>
                     <label className="field-label" htmlFor="c-birth">Baby’s birthday</label>
-                    <input id="c-birth" type="date" className="input" value={form.birthDate} onChange={(e) => setField('birthDate', e.target.value)} />
+                    <input id="c-birth" type="date" className={inputClass('c-birth')} value={form.birthDate} onChange={(e) => setField('birthDate', e.target.value)} aria-invalid={!!fieldErrors['c-birth']} />
                     <p className="field-hint">Shows “born on” and the baby’s age instead of a countdown.</p>
                   </div>
                 </div>
@@ -370,7 +499,7 @@ export default function CreateApp() {
                     </div>
                     <div>
                       <label className="field-label" htmlFor="c-event-date">Date &amp; time (SGT)</label>
-                      <input id="c-event-date" type="datetime-local" className="input" value={form.eventDate} onChange={(e) => setField('eventDate', e.target.value)} />
+                      <input id="c-event-date" type="datetime-local" className={inputClass('c-event-date')} value={form.eventDate} onChange={(e) => setField('eventDate', e.target.value)} aria-invalid={!!fieldErrors['c-event-date']} />
                     </div>
                     <div>
                       <label className="field-label" htmlFor="c-event-location">Location</label>
@@ -411,18 +540,18 @@ export default function CreateApp() {
                 <div className="form-grid" style={{ marginTop: 10 }}>
                   <div>
                     <label className="field-label" htmlFor="c-guest-pw">Guest password (required)</label>
-                    <input id="c-guest-pw" type="password" className="input" value={form.accessPassword} onChange={(e) => setField('accessPassword', e.target.value)} placeholder="At least 4 characters" />
+                    <input id="c-guest-pw" type="password" className={inputClass('c-guest-pw')} value={form.accessPassword} onChange={(e) => setField('accessPassword', e.target.value)} placeholder="At least 4 characters" aria-invalid={!!fieldErrors['c-guest-pw']} />
                   </div>
                 </div>
               )}
               <div className="form-grid" style={{ marginTop: 12 }}>
                 <div>
                   <label className="field-label" htmlFor="c-admin-pw">Admin password (required)</label>
-                  <input id="c-admin-pw" type="password" className="input" value={form.adminPassword} onChange={(e) => setField('adminPassword', e.target.value)} placeholder="At least 6 characters" />
+                  <input id="c-admin-pw" type="password" className={inputClass('c-admin-pw')} value={form.adminPassword} onChange={(e) => setField('adminPassword', e.target.value)} placeholder="At least 6 characters" aria-invalid={!!fieldErrors['c-admin-pw']} />
                 </div>
                 <div>
                   <label className="field-label" htmlFor="c-admin-pw2">Confirm admin password</label>
-                  <input id="c-admin-pw2" type="password" className="input" value={form.adminPasswordConfirm} onChange={(e) => setField('adminPasswordConfirm', e.target.value)} />
+                  <input id="c-admin-pw2" type="password" className={inputClass('c-admin-pw2')} value={form.adminPasswordConfirm} onChange={(e) => setField('adminPasswordConfirm', e.target.value)} aria-invalid={!!fieldErrors['c-admin-pw2']} />
                 </div>
               </div>
             </section>

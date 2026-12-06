@@ -87,13 +87,25 @@ services:
       PORT: 3000
       DEVELOPER_PASSWORD: choose-a-strong-password
       ALLOWED_ORIGINS: https://cherishwish.com,https://www.cherishwish.com
+      PUBLIC_SITE_URL: https://cherishwish.com
+      SMTP_URL: smtps://user:password@smtp.example.com:465
+      EMAIL_FROM: Cherish Wish <no-reply@cherishwish.com>
     volumes:
       - ./data:/app/server/data
       - ./uploads:/app/server/uploads
 ```
 
+`SMTP_URL` is optional; without it the site still saves admin emails and the
+success page falls back to opening the owner’s mail app. Once it is set,
+wishes, RSVPs and gift/PayNow submissions notify the admin email saved in
+Settings or on the success page.
+
 `DEVELOPER_PASSWORD` only needs to be set on the first boot; it is hashed into
 `server/data/store.json`. Change it later from `/developer` if needed.
+
+To carry over the registries from an existing machine, copy its
+`server/data/store.json` and `server/uploads/` into the mounted directories
+before starting the container.
 
 The container listens on port `3000`. Put your existing reverse proxy in
 front of it at `api.cherishwish.com` (and/or `main.nicholaslyz.com`), with
@@ -116,6 +128,7 @@ The Pages workflow defaults to:
 
 ```text
 VITE_API_BASE=https://api.cherishwish.com
+VITE_PUBLIC_SITE_URL=https://cherishwish.com
 ```
 
 Override it with the repository variable `VITE_API_BASE` if the backend

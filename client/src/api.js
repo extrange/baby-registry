@@ -4,6 +4,12 @@ export const API_BASE = import.meta.env?.VITE_API_BASE
   ? String(import.meta.env.VITE_API_BASE).replace(/\/+$/, '')
   : '';
 
+/** Public frontend origin, used for share/admin links when the API is split. */
+export const PUBLIC_SITE_URL = (
+  import.meta.env?.VITE_PUBLIC_SITE_URL
+  || (typeof window !== 'undefined' ? window.location.origin : '')
+).replace(/\/+$/, '');
+
 /** Resolve server-relative upload paths against the API origin. */
 export function assetUrl(value) {
   if (!value) return value;
@@ -53,6 +59,10 @@ async function request(path, opts = {}) {
 
 export function createRegistry(payload) {
   return request('/api/registries', { method: 'POST', body: payload });
+}
+
+export function checkSlug(slug) {
+  return request(`/api/slug-available?slug=${encodeURIComponent(slug)}`);
 }
 
 export function tenantApi(slug) {

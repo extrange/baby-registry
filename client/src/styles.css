@@ -863,7 +863,16 @@ button { font-family: inherit; cursor: pointer; }
   font-size: 0.95rem; color: var(--ink); background: #fff; min-width: 80px;
 }
 .url-preview input:focus { outline: 2px solid var(--gold); outline-offset: -2px; }
+.input-error, .input-error:focus { border-color: var(--berry) !important; background: var(--berry-mist); }
+.url-preview.input-error { border-color: var(--berry); background: var(--berry-mist); }
+.slug-status { margin-top: 4px; }
+.slug-suggestion {
+  margin-left: 8px; border: 1px solid var(--gold); background: var(--gold-mist);
+  color: var(--gold-deep); border-radius: 999px; padding: 2px 9px;
+  font-size: 0.78rem; font-weight: 700; cursor: pointer;
+}
 .field-hint-error { color: var(--berry); }
+.field-hint-ok { color: var(--forest); }
 .create-submit { width: 100%; margin-top: 8px; }
 .create-success { max-width: 760px; padding: 60px 20px 80px; text-align: center; }
 .create-success-icon { font-size: 3rem; display: block; margin-bottom: 8px; }
@@ -1841,13 +1850,23 @@ button { font-family: inherit; cursor: pointer; }
 }
 .success-email-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .success-email-row .input { min-width: 210px; flex: 1; }
+.success-email-block {
+  margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line);
+}
+.success-email-button {
+  flex: 0 0 auto; min-width: 180px; width: auto;
+  padding: 11px 20px; font-size: 0.92rem;
+}
 .success-next {
   max-width: 900px; margin: 26px auto 0; text-align: center;
+  display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;
 }
 .success-next .btn-primary { display: inline-block; text-decoration: none; }
+.success-next .btn-ghost { display: inline-block; text-decoration: none; }
 @media (max-width: 620px) {
   .success-share-actions { flex-direction: column; align-items: stretch; }
   .success-email-row .input { min-width: 0; }
+  .success-email-button { width: 100%; }
 }
 
 /* ---------- Admin share banner ---------- */

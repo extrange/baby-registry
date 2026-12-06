@@ -6,11 +6,13 @@ import { fileURLToPath } from 'node:url';
 import {
   loadStore, saveStore, UPLOAD_DIR, SERVER_DIR, EVENT_TYPES, seedItems,
   DEFAULT_THEME_COLOR, DEFAULT_SURPRISE_IMAGE, isThemeColor,
-  hashPassword, verifyPassword, slugify, uniqueSlug, isValidSlug, normalizeRegistry
+  hashPassword, verifyPassword, slugify, uniqueRandomSlug, isValidSlug, normalizeRegistry
 } from './store.mjs';
+import { emailConfigured, sendEmail } from './mailer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(SERVER_DIR, '..', 'client', 'dist');
+const SITE_URL = String(process.env.PUBLIC_SITE_URL || 'https://cherishwish.com').replace(/\/+$/, '');
 
 const store = loadStore();
 const sessions = new Map();
@@ -43,6 +45,7 @@ app.use(express.json({ limit: '15mb' }));
 
 const uid = () => crypto.randomBytes(4).toString('hex');
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const formatMoney = (n) => `S$${round2(n).toFixed(2)}`;
 const cleanText = (value, max = 500) => String(value ?? '').trim().slice(0, max);
 const isDateOnly = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) && !Number.isNaN(Date.parse(`${value}T00:00:00+08:00`));
 
@@ -192,6 +195,24 @@ function registryTitle(registry) {
   if (mother) return `${mother}’s Baby`;
   if (father) return `${father}’s Baby`;
   return 'Our Cherished One';
+}
+
+function notifyAdmin(registry, subject, lines) {
+  const to = String(registry.config.adminEmail || '').trim();
+  if (!to || !registry.config.emailNotifications || !emailConfigured()) return;
+  const text = [
+    ...lines,
+    '',
+    `View the registry: ${SITE_URL}/r/${registry.slug}`,
+    `Manage the registry: ${SITE_URL}/r/${registry.slug}/admin`,
+    '',
+    'Cherish Wish'
+  ].join('\n');
+  void sendEmail({
+    to,
+    subject: `${subject} · ${registryTitle(registry)}`,
+    text
+  });
 }
 
 function persist(registry) {
@@ -429,6 +450,19 @@ function sanitizeEventText(registry, text) {
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
+app.get('/api/slug-available', (req, res) => {
+  const requested = String(req.query.slug || '').toLowerCase();
+  if (!isValidSlug(requested)) {
+    return res.json({ available: false, reason: 'invalid', slug: requested, suggestion: '' });
+  }
+  const available = !store.registries[requested];
+  res.json({
+    available,
+    slug: requested,
+    suggestion: available ? requested : uniqueRandomSlug(store.registries, requested)
+  });
+});
+
 app.post('/api/registries', (req, res) => {
   const b = req.body || {};
   const motherName = cleanText(b.motherName, 80);
@@ -469,7 +503,7 @@ app.post('/api/registries', (req, res) => {
     return res.status(400).json({ error: 'Registry URLs use 3–60 lowercase letters, numbers or hyphens.' });
   }
   const base = requestedSlug || slugify(`${motherName}-${fatherName}`) || 'our-baby';
-  const slug = uniqueSlug(store.registries, base);
+  const slug = uniqueRandomSlug(store.registries, base);
   const template = b.template === 'later' ? 'later' : 'suggested';
   const items = template === 'suggested'
     ? (Array.isArray(store.meta.suggestedItems) ? store.meta.suggestedItems : seedItems()).map((item) => ({ ...item }))
@@ -507,6 +541,8 @@ app.post('/api/registries', (req, res) => {
     surpriseTitle: 'Surprise Us',
     surpriseNote: 'Prefer to choose something yourself? Pick anything you love for the little one — or chip in via PayNow and we’ll do the shopping.',
     contact: '',
+    adminEmail: '',
+    emailNotifications: false,
     paynowQR: '',
     paynowPhone: '',
     paynowDefaultAmount: 10,
@@ -622,6 +658,13 @@ app.post('/api/registries/:slug/wishes', requireRegistryAccess, (req, res) => {
   registry.wishes.push(wish);
   pushEvent(registry, `${name || 'Someone'} sent a wish to the baby${vote ? ` — Team ${vote === 'boy' ? 'Boy' : 'Girl'}` : ''}.`);
   persist(registry);
+  notifyAdmin(registry, 'New wish on the registry', [
+    `${name || 'A guest'} sent a wish:`,
+    '',
+    message,
+    ...(vote ? ['', `Team guess: ${vote === 'boy' ? 'Boy' : 'Girl'}`] : []),
+    ...(predictedBirthday ? [`Predicted birthday: ${predictedBirthday}`] : [])
+  ]);
   res.status(201).json({ ok: true, wish: { id: wish.id } });
 });
 
@@ -652,6 +695,12 @@ app.post('/api/registries/:slug/rsvp', requireRegistryAccess, (req, res) => {
     ? `${name} is coming to the celebration${pax > 1 ? ` (${pax} pax)` : ''}!`
     : `${name} can’t make it, but sent love.`);
   persist(registry);
+  notifyAdmin(registry, 'New RSVP', [
+    attending === 'yes'
+      ? `${name} is attending${pax > 1 ? ` with ${pax} people` : ''}.`
+      : `${name} can’t make it.`,
+    ...(note ? ['', `Note: ${note}`] : [])
+  ]);
   res.status(201).json({ ok: true, rsvp: { id: rsvp.id } });
 });
 
@@ -711,6 +760,14 @@ app.post('/api/registries/:slug/claim', requireRegistryAccess, (req, res) => {
   }
   if (teamVote) pushEvent(registry, `${name || 'Someone'} is Team ${teamVote.toUpperCase()}!`);
   persist(registry);
+  notifyAdmin(registry, pathMode === 'A' ? 'New gift claimed' : 'New PayNow contribution', [
+    `${name || 'A guest'} ${pathMode === 'A'
+      ? `chose ${claim.qty} × ${item.title}`
+      : `sent ${formatMoney(claim.cashAmount)} for ${item.title}`}.`,
+    ...(claim.giftNote ? ['', `Gift note: ${claim.giftNote}`] : []),
+    ...(claim.wish ? ['', `Wish: ${claim.wish}`] : []),
+    ...(teamVote ? ['', `Team guess: ${teamVote === 'boy' ? 'Boy' : 'Girl'}`] : [])
+  ]);
   res.status(201).json({ ok: true, id: claim.id });
 });
 
@@ -886,6 +943,7 @@ app.put('/api/registries/:slug/admin/config', requireTenantAdmin, (req, res) => 
     'eventEnabled', 'eventType', 'eventDate', 'eventLocation', 'rsvpEnabled',
     'wishHeadline', 'wishSubline', 'genderPredictionsEnabled', 'birthdayPredictionsEnabled',
     'surpriseTitle', 'surpriseNote', 'location', 'contact', 'paynowQR', 'paynowPhone',
+    'adminEmail', 'emailNotifications',
     'paynowDefaultAmount', 'wishBackdrop',
     'snowfallDefault', 'spoilerMode'
   ];
@@ -907,14 +965,21 @@ app.put('/api/registries/:slug/admin/config', requireTenantAdmin, (req, res) => 
     const pw = String(b.adminPassword || '');
     if (pw.length < 6) return res.status(400).json({ error: 'New admin password must be at least 6 characters.' });
   }
+  if (b.adminEmail !== undefined) {
+    const email = String(b.adminEmail || '').trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Add a valid admin email address.' });
+    }
+  }
 
   const textFields = {
     motherName: 80, fatherName: 80, babyName: 80, dueDate: 80, birthDate: 40,
     eventDate: 80, eventLocation: 200, wishHeadline: 120, wishSubline: 240,
     surpriseTitle: 120, surpriseNote: 600, location: 200, contact: 160,
+    adminEmail: 160,
     paynowQR: 2000, paynowPhone: 40, wishBackdrop: 2000
   };
-  const boolFields = ['eventEnabled', 'rsvpEnabled', 'genderPredictionsEnabled', 'birthdayPredictionsEnabled', 'snowfallDefault', 'spoilerMode'];
+  const boolFields = ['eventEnabled', 'rsvpEnabled', 'genderPredictionsEnabled', 'birthdayPredictionsEnabled', 'snowfallDefault', 'spoilerMode', 'emailNotifications'];
 
   for (const f of allowed) {
     if (b[f] === undefined) continue;
@@ -950,6 +1015,33 @@ app.put('/api/registries/:slug/admin/config', requireTenantAdmin, (req, res) => 
   }
 
   persist(registry);
+  res.json({ ok: true });
+});
+
+app.post('/api/registries/:slug/admin/email-owner', requireTenantAdmin, async (req, res) => {
+  const registry = req.registry;
+  const email = cleanText(req.body?.email || registry.config.adminEmail, 160);
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Add a valid admin email address.' });
+  }
+  if (!emailConfigured()) {
+    return res.status(503).json({ error: 'Email delivery is not configured on the server yet.' });
+  }
+  const summary = cleanText(req.body?.summary, 5000);
+  const fallback = [
+    `${registryTitle(registry)} registry`,
+    '',
+    `Registry link: ${SITE_URL}/r/${registry.slug}`,
+    `Admin link: ${SITE_URL}/r/${registry.slug}/admin`,
+    '',
+    'Keep your admin password safe.'
+  ].join('\n');
+  const sent = await sendEmail({
+    to: email,
+    subject: 'Your Cherish Wish registry details',
+    text: summary || fallback
+  });
+  if (!sent.sent) return res.status(502).json({ error: 'Could not send that email right now.' });
   res.json({ ok: true });
 });
 

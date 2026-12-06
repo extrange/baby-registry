@@ -4,6 +4,8 @@ FROM node:24-alpine AS build
 WORKDIR /app/client
 COPY client/package.json client/package-lock.json ./
 RUN npm ci
+ARG VITE_PUBLIC_SITE_URL=https://cherishwish.com
+ENV VITE_PUBLIC_SITE_URL=$VITE_PUBLIC_SITE_URL
 COPY client/vite.config.mjs client/index.html ./
 COPY client/public ./public
 COPY client/src ./src

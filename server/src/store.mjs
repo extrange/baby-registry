@@ -102,6 +102,18 @@ export function uniqueSlug(registries, base) {
   return `${root}-${index}`;
 }
 
+/** Prefer a readable slug; if it is taken, append four random hex characters. */
+export function uniqueRandomSlug(registries, base) {
+  const registriesBySlug = registries || {};
+  const root = (cleanSlug(base) || 'our-baby').slice(0, 54).replace(/-+$/g, '') || 'our-baby';
+  if (!registriesBySlug[root]) return root;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const candidate = `${root}-${crypto.randomBytes(2).toString('hex')}`;
+    if (!registriesBySlug[candidate]) return candidate;
+  }
+  return uniqueSlug(registriesBySlug, root);
+}
+
 function defaultConfig() {
   return {
     /* Who the registry is for */
@@ -134,6 +146,8 @@ function defaultConfig() {
 
     /* Contact + payment */
     contact: '',
+    adminEmail: '',
+    emailNotifications: false,
     paynowQR: '',
     paynowPhone: '',
     paynowDefaultAmount: 10,
@@ -288,6 +302,8 @@ export function normalizeRegistry(registry, fallbackSlug = 'our-baby') {
   }
   delete registry.config.predictionsEnabled;
   delete registry.config.paynowUEN;
+  registry.config.adminEmail = typeof registry.config.adminEmail === 'string' ? registry.config.adminEmail.trim() : '';
+  registry.config.emailNotifications = !!registry.config.emailNotifications;
   if (!Number.isFinite(Number(registry.config.paynowDefaultAmount)) || Number(registry.config.paynowDefaultAmount) < 1) {
     registry.config.paynowDefaultAmount = 10;
   }

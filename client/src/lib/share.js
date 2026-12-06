@@ -61,7 +61,7 @@ export function buildOwnerSummary(config, publicUrl, adminUrl) {
   lines.push(
     'Next steps:',
     '- Add or edit your registry items',
-    '- Set up your PayNow QR or phone number',
+    '- Add PayNow details (optional)',
     '- Make any final tweaks',
     '',
     'Remember your admin password.'

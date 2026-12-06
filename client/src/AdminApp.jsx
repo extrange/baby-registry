@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { assetUrl, tenantAdminApi } from './api.js';
+import { assetUrl, PUBLIC_SITE_URL, tenantAdminApi } from './api.js';
 import { formatDate, formatSGD } from './lib/helpers.js';
 import { DEFAULT_THEME_COLOR, applyThemeColor, clearThemeColor } from './lib/theme.js';
 import ThemePicker from './components/ThemePicker.jsx';
@@ -28,7 +28,12 @@ export default function AdminApp({ slug }) {
   const [token, setTokenState] = useState(() => api.getToken());
   const [loginPw, setLoginPw] = useState('');
   const [loginError, setLoginError] = useState('');
-  const [tab, setTab] = useState('registry');
+  const initialTab = (() => {
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    return TABS.some((t) => t.key === requested) ? requested : 'registry';
+  })();
+  const [tab, setTab] = useState(initialTab);
+  const siteBase = PUBLIC_SITE_URL || window.location.origin;
   const [state, setState] = useState(null);
   const [shareDraft, setShareDraft] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -108,7 +113,7 @@ export default function AdminApp({ slug }) {
   return (
     <div className="admin-body"><header className="admin-bar"><span className="brand"><img className="brand-mark brand-mark-logo" src="/cherish-wish-logo.svg?v=wings2" alt="" aria-hidden="true" />Cherish Wish Admin</span>
         <span className="admin-slug">/r/{slug}</span>
-        <span className="header-spacer" /><a className="admin-top-link admin-top-link-primary" href={`/r/${encodeURIComponent(slug)}`}>Go to Registry</a>
+        <span className="header-spacer" /><a className="admin-top-link admin-top-link-primary" href={`${siteBase}/r/${encodeURIComponent(slug)}`}>Go to Registry</a>
       </header>
 
       <div className="wrap" style={{ paddingTop: 20 }}>
@@ -159,12 +164,15 @@ function settingsForm(config) {
     rsvpEnabled: config.rsvpEnabled !== false,
     genderPredictionsEnabled: !!config.genderPredictionsEnabled,
     birthdayPredictionsEnabled: !!config.birthdayPredictionsEnabled,
+    adminEmail: config.adminEmail || '',
+    emailNotifications: !!config.emailNotifications,
     themeColor: config.themeColor || DEFAULT_THEME_COLOR,
     wishBackdrop: config.wishBackdrop || defaultBackdropForMode(config.mode || 'expecting')
   };
 }
 
 function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
+  const siteBase = PUBLIC_SITE_URL || window.location.origin;
   const [form, setForm] = useState(() => settingsForm(config));
   const [privateRegistry, setPrivateRegistry] = useState(!!config.accessPasswordSet);
   const [guestPw, setGuestPw] = useState('');
@@ -228,6 +236,9 @@ function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
         return setErr('The new guest password must be at least 4 characters.');
       }
     }
+    if (form.adminEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.adminEmail.trim())) {
+      return setErr('Add a valid admin email address.');
+    }
 
     setBusy(true);
     try {
@@ -245,6 +256,8 @@ function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
         rsvpEnabled: !!form.rsvpEnabled,
         genderPredictionsEnabled: form.mode === 'expecting' && !!form.genderPredictionsEnabled,
         birthdayPredictionsEnabled: form.mode === 'expecting' && !!form.birthdayPredictionsEnabled,
+        adminEmail: form.adminEmail.trim(),
+        emailNotifications: !!form.emailNotifications,
         themeColor: form.themeColor,
         wishBackdrop: form.wishBackdrop.trim()
       };
@@ -330,16 +343,16 @@ function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
       <div className="admin-url-stack">
         <div className="public-url-row">
           <span>Public URL</span>
-          <code>{window.location.origin}/r/{slug}</code>
-          <a href={`/r/${encodeURIComponent(slug)}`}>Open</a>
-          <button type="button" className="btn-mini" onClick={() => copyUrl(`${window.location.origin}/r/${slug}`)}>
+          <code>{siteBase}/r/{slug}</code>
+          <a href={`${siteBase}/r/${encodeURIComponent(slug)}`}>Open</a>
+          <button type="button" className="btn-mini" onClick={() => copyUrl(`${siteBase}/r/${slug}`)}>
             {copied ? 'Copied' : 'Copy'}
           </button>
         </div>
         <div className="public-url-row">
           <span>Admin URL</span>
-          <code>{window.location.origin}/r/{slug}/admin</code>
-          <a href={`/r/${encodeURIComponent(slug)}/admin`}>Open</a>
+          <code>{siteBase}/r/{slug}/admin</code>
+          <a href={`${siteBase}/r/${encodeURIComponent(slug)}/admin`}>Open</a>
         </div>
       </div>
 
@@ -462,7 +475,24 @@ function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
           </section>
 
           <section className="create-section">
-            <h2>4. Design</h2>
+            <h2>4. Notifications</h2>
+            <div className="form-grid">
+              <div>
+                <label className="field-label" htmlFor="s-admin-email">Admin email</label>
+                <input id="s-admin-email" type="email" className="input" value={form.adminEmail}
+                  onChange={(e) => set('adminEmail', e.target.value)} placeholder="you@example.com" />
+              </div>
+            </div>
+            <label className="check-row">
+              <input type="checkbox" checked={form.emailNotifications}
+                onChange={(e) => set('emailNotifications', e.target.checked)} />
+              <span>Email me when someone sends a wish, RSVP or gift</span>
+            </label>
+            <p className="field-hint">Notifications are sent by the server once email delivery is configured.</p>
+          </section>
+
+          <section className="create-section">
+            <h2>5. Design</h2>
             <div className="design-fields">
               <div>
                 <span className="field-label">Colour theme</span>
@@ -543,6 +573,10 @@ function ItemsPanel({ state, refresh, api }) {
   const totalFunded = allCashClaims
     .filter((claim) => claim.status !== 'pending')
     .reduce((sum, claim) => sum + (Number(claim.cashAmount) || 0), 0);
+  const itemTitleById = Object.fromEntries(items.map((item) => [item.id, item.title]));
+  const contributions = state.claims
+    .filter((claim) => claim.status !== 'released')
+    .sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
 
   const [editing, setEditing] = useState(null);
   const [err, setErr] = useState('');
@@ -889,6 +923,46 @@ function ItemsPanel({ state, refresh, api }) {
           </tbody>
         </table>
       </div>
+
+      <div className="panel-heading-row" style={{ marginTop: 22 }}>
+        <h3 className="admin-subhead">Who contributed what</h3>
+      </div>
+      <p className="admin-intro">Every gift and PayNow contribution, with the guest name and time it was submitted.</p>
+      <div className="table-scroll">
+        <table className="admin-table">
+          <thead>
+            <tr><th>When</th><th>Who</th><th>Item</th><th>Contribution</th><th>Note</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            {contributions.map((claim) => (
+              <tr key={claim.id}>
+                <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem', color: 'var(--muted)' }}>
+                  {new Date(claim.createdAt).toLocaleString('en-GB')}
+                </td>
+                <td><strong>{claim.guestName || 'Anonymous'}</strong></td>
+                <td>{itemTitleById[claim.itemId] || 'Surprise gift'}</td>
+                <td>
+                  {claim.path === 'A'
+                    ? `Brought ×${Number(claim.qty) || 1}`
+                    : `PayNow ${formatSGD(claim.cashAmount)}`}
+                  {claim.buyElsewhere && <div className="dev-sub">buying elsewhere</div>}
+                </td>
+                <td style={{ maxWidth: 260, fontSize: '0.8rem' }}>
+                  {claim.giftNote || claim.wish || '—'}
+                </td>
+                <td>
+                  {claim.status === 'pending'
+                    ? <span className="tag pending">Pending</span>
+                    : <span className="tag green">Recorded</span>}
+                </td>
+              </tr>
+            ))}
+            {!contributions.length && (
+              <tr><td colSpan={6}><p className="empty-note">No contributions yet.</p></td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
@@ -988,7 +1062,7 @@ function EventPanel({ rsvps, summary, refresh, api }) {
 
 function ShareBanner({ config, slug }) {
   const [copied, setCopied] = useState(false);
-  const publicUrl = `${window.location.origin}/r/${slug}`;
+  const publicUrl = `${PUBLIC_SITE_URL || window.location.origin}/r/${slug}`;
   const message = buildShareMessage(config, publicUrl);
 
   const copy = async () => {

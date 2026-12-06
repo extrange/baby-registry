@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   defaultStore, normalizeStore, normalizeRegistry, seedItems,
-  hashPassword, verifyPassword, sha256, slugify, isValidSlug, uniqueSlug,
+  hashPassword, verifyPassword, sha256, slugify, isValidSlug, uniqueSlug, uniqueRandomSlug,
   SURPRISE_ID
 } from './store.mjs';
 
@@ -63,6 +63,18 @@ describe('registry slugs', () => {
     expect(uniqueSlug({ 'our-baby': {} }, 'our-baby')).toBe('our-baby-2');
     expect(uniqueSlug({ 'our-baby': {}, 'our-baby-2': {} }, 'our-baby')).toBe('our-baby-3');
   });
+
+  it('adds a random suffix when a requested slug is taken', () => {
+    expect(uniqueRandomSlug({}, 'our-baby')).toBe('our-baby');
+    expect(uniqueRandomSlug({ 'our-baby': {} }, 'our-baby')).toMatch(/^our-baby-[0-9a-f]{4}$/);
+  });
+
+  it('keeps random-suffix slugs within the 60-character limit', () => {
+    const long = 'a'.repeat(56);
+    const slug = uniqueRandomSlug({ [long]: {} }, long);
+    expect(slug.length).toBeLessThanOrEqual(60);
+    expect(isValidSlug(slug)).toBe(true);
+  });
 });
 
 describe('normalizeRegistry()', () => {
@@ -83,6 +95,8 @@ describe('normalizeRegistry()', () => {
     expect(registry.config.birthdayPredictionsEnabled).toBe(false);
     expect(registry.config.paynowQR).toBe('');
     expect(registry.config.paynowDefaultAmount).toBe(10);
+    expect(registry.config.adminEmail).toBe('');
+    expect(registry.config.emailNotifications).toBe(false);
     expect(registry.config.wishBackdrop).toBe('');
     expect(registry.wishes).toEqual([]);
     expect(registry.rsvps).toEqual([]);

@@ -44,6 +44,7 @@ jobs:
         run: npm --prefix client run build
         env:
           VITE_API_BASE: ${{ vars.VITE_API_BASE || 'https://api.cherishwish.com' }}
+          VITE_PUBLIC_SITE_URL: https://cherishwish.com
           VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH }}
 
       - uses: actions/upload-pages-artifact@v3

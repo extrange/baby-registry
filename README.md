@@ -129,9 +129,11 @@ Two independent artifacts:
    which is a Cloudflare-proxied CNAME to the backend host. Bind-mount
    `server/data` (store.json) and `server/uploads`, and set
    `ALLOWED_ORIGINS=https://cherishwish.com,https://www.cherishwish.com` so the
-   split frontend can call the API. Bearer-token auth means no cookies are
-   shared between the two origins. Uploaded `/uploads/...` paths are resolved
-   against `VITE_API_BASE` by the frontend.
+   split frontend can call the API. Set `SMTP_URL` and `EMAIL_FROM` to enable
+   admin email notifications; `PUBLIC_SITE_URL` defaults to
+   `https://cherishwish.com`. Bearer-token auth means no cookies are shared
+   between the two origins. Uploaded `/uploads/...` paths are resolved against
+   `VITE_API_BASE` by the frontend.
 
 The multi-tenant routes (`/r/:slug`, `/r/:slug/admin`, `/developer`) need a
 root-domain deployment. For a GitHub Pages project subpath, set
