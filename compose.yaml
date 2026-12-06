@@ -16,7 +16,7 @@ services:
     # Deliberately no published port: only the app network can reach Postgres.
 
   app:
-    image: ghcr.io/extrange/baby-registry:latest
+    image: ${APP_IMAGE:-ghcr.io/extrange/baby-registry:latest}
     build:
       context: .
       args:
