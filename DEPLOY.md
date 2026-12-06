@@ -77,6 +77,10 @@ echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-username> --password-stdin
 The repository includes `compose.yaml` with the API and PostgreSQL. Copy
 `.env.example` to `.env`, set a strong `POSTGRES_PASSWORD`, then:
 
+> If you have existing registries in `server/data/store.json`, run the one-time
+> migration below **before** starting the app for the first time. Once the app
+> has bootstrapped an empty database, the importer requires `--replace`.
+
 ```bash
 docker compose pull
 docker compose up -d
