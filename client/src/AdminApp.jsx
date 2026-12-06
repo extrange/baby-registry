@@ -28,6 +28,17 @@ export default function AdminApp({ slug }) {
   const [token, setTokenState] = useState(() => api.getToken());
   const [loginPw, setLoginPw] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [loginNotice, setLoginNotice] = useState('');
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('reset') || '');
+  const [resetPw, setResetPw] = useState('');
+  const [resetPw2, setResetPw2] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [showForgot, setShowForgot] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotMsg, setForgotMsg] = useState('');
+  const [forgotError, setForgotError] = useState('');
   const initialTab = (() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
     return TABS.some((t) => t.key === requested) ? requested : 'registry';
@@ -90,11 +101,71 @@ export default function AdminApp({ slug }) {
     }
   };
 
+  const submitReset = async (event) => {
+    event.preventDefault();
+    setResetError('');
+    if (resetPw.length < 6) return setResetError('The new admin password must be at least 6 characters.');
+    if (resetPw !== resetPw2) return setResetError('The passwords don’t match.');
+    setResetBusy(true);
+    try {
+      await api.resetPassword(resetToken, resetPw);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('reset');
+      window.history.replaceState({}, '', url);
+      setResetToken('');
+      setResetPw('');
+      setResetPw2('');
+      setLoginNotice('Password updated. Sign in with your new password.');
+    } catch (err) {
+      setResetError(err.message);
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const requestReset = async () => {
+    setForgotError('');
+    setForgotMsg('');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) {
+      return setForgotError('Enter the admin email for this registry.');
+    }
+    setForgotBusy(true);
+    try {
+      await api.requestPasswordReset(forgotEmail.trim());
+      setForgotMsg('If that email matches this registry, a reset link is on its way. Check your inbox.');
+    } catch (err) {
+      setForgotError(err.message);
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
   if (!token || !state) {
+    if (resetToken) {
+      return (
+        <main className="admin-login-wrap">
+          <form className="admin-login-card" onSubmit={submitReset}>
+            <h1>Reset admin password</h1>
+            <p>Choose a new password for <strong>{slug}</strong>.</p>
+            {resetError && <div className="admin-error">{resetError}</div>}
+            <input type="password" className="input" placeholder="New password (at least 6 characters)" value={resetPw}
+              onChange={(e) => setResetPw(e.target.value)} autoFocus required />
+            <input type="password" className="input" placeholder="Confirm new password" value={resetPw2}
+              onChange={(e) => setResetPw2(e.target.value)} style={{ marginTop: 8 }} required />
+            <button type="submit" className="btn-primary" style={{ marginTop: 14 }} disabled={resetBusy}>
+              {resetBusy ? 'Saving…' : 'Set new password'}
+            </button>
+            <div className="admin-hint"><a href={`/r/${encodeURIComponent(slug)}/admin`}>Back to sign in</a></div>
+          </form>
+        </main>
+      );
+    }
+
     return (
       <main className="admin-login-wrap"><form className="admin-login-card" onSubmit={(e) => { e.preventDefault(); login(); }}>
           <h1>Cherish Wish Admin</h1>
           <p>Sign in to manage <strong>{slug}</strong>: wishes, registry, RSVPs and contributions.</p>
+          {loginNotice && <p className="admin-success">{loginNotice}</p>}
           {token ? (
             <p className="admin-error">Your session expired. Please sign in again.</p>
           ) : null}
@@ -103,6 +174,21 @@ export default function AdminApp({ slug }) {
           {loginError && <div className="admin-error">{loginError}</div>}
           <button type="submit" className="btn-primary" style={{ marginTop: 14 }} disabled={busy}>{busy ? 'Checking…' : 'Sign In'}
           </button>
+          <button type="button" className="admin-link-button" onClick={() => { setShowForgot((value) => !value); setForgotError(''); setForgotMsg(''); }}>
+            Forgot admin password?
+          </button>
+          {showForgot && (
+            <div className="admin-forgot-form">
+              <p className="field-hint">We’ll email a reset link to the admin email saved in Settings.</p>
+              <input type="email" className="input" placeholder="Admin email" value={forgotEmail}
+                onChange={(e) => setForgotEmail(e.target.value)} required />
+              <button type="button" className="btn-ghost" disabled={forgotBusy} onClick={requestReset}>
+                {forgotBusy ? 'Sending…' : 'Email reset link'}
+              </button>
+              {forgotMsg && <p className="admin-success">{forgotMsg}</p>}
+              {forgotError && <div className="admin-error">{forgotError}</div>}
+            </div>
+          )}
           <div className="admin-hint">Public page: <a href={`/r/${encodeURIComponent(slug)}`}>/r/{slug}</a>
           </div>
         </form>
@@ -364,8 +450,8 @@ function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
           <section className="create-section">
             <h2>1. The family</h2>
             <div className="form-grid">
-              <div><label className="field-label" htmlFor="s-mother">Mother’s name</label><input id="s-mother" className="input" value={form.motherName} onChange={(e) => set('motherName', e.target.value)} placeholder="e.g. Aurora" /></div>
-              <div><label className="field-label" htmlFor="s-father">Father’s name</label><input id="s-father" className="input" value={form.fatherName} onChange={(e) => set('fatherName', e.target.value)} placeholder="e.g. Elias" /></div>
+              <div><label className="field-label" htmlFor="s-mother">Your name</label><input id="s-mother" className="input" value={form.motherName} onChange={(e) => set('motherName', e.target.value)} placeholder="e.g. Aurora" /></div>
+              <div><label className="field-label" htmlFor="s-father">Partner’s name (optional)</label><input id="s-father" className="input" value={form.fatherName} onChange={(e) => set('fatherName', e.target.value)} placeholder="e.g. Elias" /></div>
               <div><label className="field-label" htmlFor="s-baby">Baby’s name (optional)</label><input id="s-baby" className="input" value={form.babyName} onChange={(e) => set('babyName', e.target.value)} placeholder="Used in the baby registry heading" /></div>
             </div>
           </section>
@@ -432,11 +518,11 @@ function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
               <>
                 <label className="check-row">
                   <input type="checkbox" checked={form.genderPredictionsEnabled} onChange={(e) => set('genderPredictionsEnabled', e.target.checked)} />
-                  <span>Let guests pick Team Boy or Team Girl</span>
+                  <span>Team Boy or Team Girl</span>
                 </label>
                 <label className="check-row">
                   <input type="checkbox" checked={form.birthdayPredictionsEnabled} onChange={(e) => set('birthdayPredictionsEnabled', e.target.checked)} />
-                  <span>Let guests guess the baby’s birthday</span>
+                  <span>Guess the baby’s birthday</span>
                 </label>
               </>
             )}
@@ -488,7 +574,7 @@ function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
                 onChange={(e) => set('emailNotifications', e.target.checked)} />
               <span>Email me when someone sends a wish, RSVP or gift</span>
             </label>
-            <p className="field-hint">Notifications are sent by the server once email delivery is configured.</p>
+            <p className="field-hint">Used for registry notifications and admin password recovery. Notifications require email delivery on the server.</p>
           </section>
 
           <section className="create-section">
@@ -574,6 +660,10 @@ function ItemsPanel({ state, refresh, api }) {
     .filter((claim) => claim.status !== 'pending')
     .reduce((sum, claim) => sum + (Number(claim.cashAmount) || 0), 0);
   const itemTitleById = Object.fromEntries(items.map((item) => [item.id, item.title]));
+  const existingKeys = new Set(giftItems.flatMap((item) => [
+    item.title?.toLowerCase(),
+    item.link
+  ]).filter(Boolean));
   const contributions = state.claims
     .filter((claim) => claim.status !== 'released')
     .sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
@@ -596,6 +686,25 @@ function ItemsPanel({ state, refresh, api }) {
   });
   const [paymentMsg, setPaymentMsg] = useState('');
   const [qrBusy, setQrBusy] = useState(false);
+  const [recommendations, setRecommendations] = useState([]);
+  const [recommendationLabel, setRecommendationLabel] = useState('');
+  const [recommendationBusy, setRecommendationBusy] = useState('');
+  const recommendedItems = recommendations.filter((item) => (
+    !existingKeys.has(item.title?.toLowerCase())
+    && (!item.link || !existingKeys.has(item.link))
+  ));
+
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/suggested-items')
+      .then((res) => {
+        if (cancelled) return;
+        setRecommendations(res.items || []);
+        setRecommendationLabel(res.list?.label || '');
+      })
+      .catch(() => { /* recommendations are optional */ });
+    return () => { cancelled = true; };
+  }, [api]);
 
   useEffect(() => {
     setSurprise({
@@ -722,12 +831,12 @@ function ItemsPanel({ state, refresh, api }) {
       const res = await api.post('/extract-product', { url });
       setEditing((current) => ({
         ...current,
-        title: res.title || current.title || '',
-        image: res.image || current.image || '',
-        priceSGD: res.priceSGD ?? current.priceSGD ?? 10,
-        link: res.url || current.link || url
+        title: res.title || '',
+        image: res.image || '',
+        priceSGD: res.priceSGD ?? '',
+        link: res.url || url
       }));
-      setExtractMsg('Product details filled. Check them before saving.');
+      setExtractMsg('Product details refreshed. Check them before saving.');
     } catch (e) {
       setErr(e.message);
     } finally {
@@ -744,6 +853,70 @@ function ItemsPanel({ state, refresh, api }) {
     });
     const res = await api.post('/upload', { name: file.name, data: dataUrl });
     setField('image', res.url);
+  };
+
+  const addRecommendation = async (item) => {
+    setErr('');
+    setRecommendationBusy(item.id);
+    try {
+      await api.post('/items', {
+        title: item.title,
+        category: item.category || 'stocking-stuffers',
+        image: item.image || null,
+        priceSGD: Number(item.priceSGD) || 0,
+        needed: Number(item.needed) || 1,
+        note: item.note || '',
+        link: item.link || null
+      });
+      await refresh();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setRecommendationBusy('');
+    }
+  };
+
+  const deleteAllItems = async () => {
+    if (!giftItems.length) return;
+    if (!window.confirm('Delete every registry item and its contributions? The Surprise Us card will stay.')) return;
+    setErr('');
+    setBusy(true);
+    try {
+      await api.del('/items');
+      await refresh();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const downloadItemsCsv = () => {
+    const escape = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['#', 'Item', 'Unit value SGD', 'Quantity', 'Claimed', 'Funded SGD', 'Remaining SGD', 'Product URL', 'Note'],
+      ...trackedSorted.map((item, index) => [
+        index + 1,
+        item.title,
+        item.priceSGD,
+        item.needed,
+        item.claimed,
+        item.funded,
+        item.remaining,
+        item.link || '',
+        item.note || ''
+      ])
+    ];
+    const csv = rows.map((row) => row.map(escape).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'registry-items.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const previewItem = editing
@@ -829,9 +1002,14 @@ function ItemsPanel({ state, refresh, api }) {
 
       <div className="panel-heading-row" style={{ marginTop: 18 }}>
         <h3 className="admin-subhead">Registry items</h3>
-        <button type="button" className="btn-mini" onClick={() => { setEditing({ title: '', priceSGD: 10, needed: 1, image: '', note: '', link: '' }); setExtractMsg(''); setErr(''); }}>
-          + Add item
-        </button>
+        <div className="dev-actions">
+          <button type="button" className="btn-mini" onClick={downloadItemsCsv} disabled={!trackedSorted.length}>Download CSV</button>
+          <button type="button" className="btn-ghost" style={{ padding: '7px 13px', fontSize: '0.82rem', color: 'var(--berry)' }}
+            onClick={deleteAllItems} disabled={!giftItems.length || busy}>Delete all</button>
+          <button type="button" className="btn-mini" onClick={() => { setEditing({ title: '', priceSGD: 10, needed: 1, image: '', note: '', link: '' }); setExtractMsg(''); setErr(''); }}>
+            + Add item
+          </button>
+        </div>
       </div>
 
       {editing && (
@@ -925,13 +1103,39 @@ function ItemsPanel({ state, refresh, api }) {
       </div>
 
       <div className="panel-heading-row" style={{ marginTop: 22 }}>
+        <h3 className="admin-subhead">Recommended for this registry</h3>
+        {recommendationLabel && <span className="tag gold">{recommendationLabel}</span>}
+      </div>
+      <p className="admin-intro">
+        {giftItems.length
+          ? 'A few ideas from your standard registry list. Add anything that is missing.'
+          : 'Your registry is empty. Add a few recommendations to get started.'}
+      </p>
+      {recommendedItems.length ? (
+        <div className="recommendation-grid">
+          {recommendedItems.map((item) => (
+            <div className="recommendation-card" key={item.id}>
+              <strong>{item.title}</strong>
+              <span>{formatSGD(item.priceSGD)} · ×{item.needed || 1}</span>
+              {item.note && <p>{item.note}</p>}
+              <button type="button" className="btn-mini" onClick={() => addRecommendation(item)} disabled={recommendationBusy === item.id}>
+                {recommendationBusy === item.id ? 'Adding…' : '+ Add'}
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="empty-note">Nothing left to recommend from this standard list.</p>
+      )}
+
+      <div className="panel-heading-row" style={{ marginTop: 22 }}>
         <h3 className="admin-subhead">Who contributed what</h3>
       </div>
       <p className="admin-intro">Every gift and PayNow contribution, with the guest name and time it was submitted.</p>
       <div className="table-scroll">
         <table className="admin-table">
           <thead>
-            <tr><th>When</th><th>Who</th><th>Item</th><th>Contribution</th><th>Note</th><th>Status</th></tr>
+            <tr><th>When</th><th>Who</th><th>Contact</th><th>Item</th><th>Contribution</th><th>Note</th><th>Status</th></tr>
           </thead>
           <tbody>
             {contributions.map((claim) => (
@@ -940,6 +1144,7 @@ function ItemsPanel({ state, refresh, api }) {
                   {new Date(claim.createdAt).toLocaleString('en-GB')}
                 </td>
                 <td><strong>{claim.guestName || 'Anonymous'}</strong></td>
+                <td style={{ fontSize: '0.78rem' }}>{claim.guestEmail || claim.email || '—'}</td>
                 <td>{itemTitleById[claim.itemId] || 'Surprise gift'}</td>
                 <td>
                   {claim.path === 'A'
@@ -958,7 +1163,7 @@ function ItemsPanel({ state, refresh, api }) {
               </tr>
             ))}
             {!contributions.length && (
-              <tr><td colSpan={6}><p className="empty-note">No contributions yet.</p></td></tr>
+              <tr><td colSpan={7}><p className="empty-note">No contributions yet.</p></td></tr>
             )}
           </tbody>
         </table>
@@ -997,7 +1202,9 @@ function WishesPanel({ wishes, refresh, api }) {
             <tbody>
               {wishes.map((wish) => (
                 <tr key={wish.id}>
-                  <td><strong>{wish.name || 'A little secret'}</strong></td>
+                  <td><strong>{wish.name || 'A little secret'}</strong>
+                    {wish.email && <div className="dev-sub">{wish.email}</div>}
+                  </td>
                   <td style={{ maxWidth: 340, fontSize: '0.84rem' }}>{wish.message}</td>
                   <td>
                     {wish.vote && <span className={`tag ${wish.vote}`}>{wish.vote === 'boy' ? 'Team Boy' : 'Team Girl'}</span>}
@@ -1040,7 +1247,9 @@ function EventPanel({ rsvps, summary, refresh, api }) {
             <tbody>
               {rsvps.map((rsvp) => (
                 <tr key={rsvp.id}>
-                  <td><strong>{rsvp.name}</strong></td>
+                  <td><strong>{rsvp.name}</strong>
+                    {rsvp.email && <div className="dev-sub">{rsvp.email}</div>}
+                  </td>
                   <td>{rsvp.attending === 'yes' ? <span className="tag green">Attending</span> : <span className="tag gold">Regrets</span>}</td>
                   <td>{rsvp.attending === 'yes' ? rsvp.pax : '—'}</td>
                   <td style={{ maxWidth: 260, fontSize: '0.82rem' }}>{rsvp.note || '—'}</td>

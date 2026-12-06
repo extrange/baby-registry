@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import {
   loadStore, saveStore, UPLOAD_DIR, SERVER_DIR, EVENT_TYPES, seedItems,
   DEFAULT_THEME_COLOR, DEFAULT_SURPRISE_IMAGE, isThemeColor,
-  hashPassword, verifyPassword, slugify, uniqueRandomSlug, isValidSlug, normalizeRegistry
+  hashPassword, verifyPassword, slugify, uniqueRandomSlug, isValidSlug, normalizeRegistry,
+  normalizeSuggestedLists, DEFAULT_SUGGESTED_LIST_ID
 } from './store.mjs';
 import { emailConfigured, sendEmail } from './mailer.mjs';
 
@@ -47,6 +48,7 @@ const uid = () => crypto.randomBytes(4).toString('hex');
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const formatMoney = (n) => `S$${round2(n).toFixed(2)}`;
 const cleanText = (value, max = 500) => String(value ?? '').trim().slice(0, max);
+const isEmail = (value) => !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value));
 const isDateOnly = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) && !Number.isNaN(Date.parse(`${value}T00:00:00+08:00`));
 
 function decodeHtml(value) {
@@ -197,6 +199,14 @@ function registryTitle(registry) {
   return 'Our Cherished One';
 }
 
+function suggestedListFor(meta, id) {
+  const lists = meta.suggestedLists || [];
+  return lists.find((list) => list.id === id)
+    || lists.find((list) => list.id === meta.defaultSuggestedListId)
+    || lists[0]
+    || { id: DEFAULT_SUGGESTED_LIST_ID, label: 'Baby essentials', items: seedItems() };
+}
+
 function notifyAdmin(registry, subject, lines) {
   const to = String(registry.config.adminEmail || '').trim();
   if (!to || !registry.config.emailNotifications || !emailConfigured()) return;
@@ -221,7 +231,7 @@ function persist(registry) {
 }
 
 function safeRegistry(registry) {
-  const { adminPasswordHash: _adminHash, accessPasswordHash: _accessHash, ...safe } = registry;
+  const { adminPasswordHash: _adminHash, accessPasswordHash: _accessHash, passwordReset: _reset, ...safe } = registry;
   return {
     ...safe,
     hasAdminPassword: !!registry.adminPasswordHash,
@@ -450,6 +460,16 @@ function sanitizeEventText(registry, text) {
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
+app.get('/api/suggested-lists', (req, res) => {
+  const lists = (store.meta.suggestedLists || []).map((list) => ({
+    id: list.id,
+    label: list.label,
+    count: (list.items || []).length,
+    isDefault: list.id === store.meta.defaultSuggestedListId
+  }));
+  res.json({ lists, defaultId: store.meta.defaultSuggestedListId });
+});
+
 app.get('/api/slug-available', (req, res) => {
   const requested = String(req.query.slug || '').toLowerCase();
   if (!isValidSlug(requested)) {
@@ -505,8 +525,9 @@ app.post('/api/registries', (req, res) => {
   const base = requestedSlug || slugify(`${motherName}-${fatherName}`) || 'our-baby';
   const slug = uniqueRandomSlug(store.registries, base);
   const template = b.template === 'later' ? 'later' : 'suggested';
+  const selectedList = suggestedListFor(store.meta, cleanText(b.suggestedListId, 80));
   const items = template === 'suggested'
-    ? (Array.isArray(store.meta.suggestedItems) ? store.meta.suggestedItems : seedItems()).map((item) => ({ ...item }))
+    ? (selectedList.items || []).map((item) => ({ ...item }))
     : [];
   const backdropRaw = String(b.wishBackdrop || '').trim();
   let wishBackdrop = '';
@@ -540,6 +561,7 @@ app.post('/api/registries', (req, res) => {
     wishSubline: 'Share baby tips, suggestions and blessings!',
     surpriseTitle: 'Surprise Us',
     surpriseNote: 'Prefer to choose something yourself? Pick anything you love for the little one — or chip in via PayNow and we’ll do the shopping.',
+    suggestedListId: selectedList.id,
     contact: '',
     adminEmail: '',
     emailNotifications: false,
@@ -646,10 +668,13 @@ app.post('/api/registries/:slug/wishes', requireRegistryAccess, (req, res) => {
   const vote = genderPredictionsOn && (b.vote === 'boy' || b.vote === 'girl') ? b.vote : null;
   const predictedBirthday = birthdayPredictionsOn && isDateOnly(b.predictedBirthday) ? b.predictedBirthday : null;
   const name = cleanText(b.name, 60) || null;
+  const email = cleanText(b.email, 160) || null;
+  if (!isEmail(email)) return res.status(400).json({ error: 'Add a valid email address, or leave it blank.' });
 
   const wish = {
     id: uid(),
     name,
+    email,
     message,
     vote,
     predictedBirthday,
@@ -660,11 +685,27 @@ app.post('/api/registries/:slug/wishes', requireRegistryAccess, (req, res) => {
   persist(registry);
   notifyAdmin(registry, 'New wish on the registry', [
     `${name || 'A guest'} sent a wish:`,
+    ...(email ? [`Email: ${email}`] : []),
     '',
     message,
     ...(vote ? ['', `Team guess: ${vote === 'boy' ? 'Boy' : 'Girl'}`] : []),
     ...(predictedBirthday ? [`Predicted birthday: ${predictedBirthday}`] : [])
   ]);
+  if (email) {
+    void sendEmail({
+      to: email,
+      subject: `Your wish for ${registryTitle(registry)}`,
+      text: [
+        `Thank you for sending a wish${name ? `, ${name}` : ''}.`,
+        '',
+        message,
+        '',
+        `View the registry: ${SITE_URL}/r/${registry.slug}`,
+        '',
+        'Cherish Wish'
+      ].join('\n')
+    });
+  }
   res.status(201).json({ ok: true, wish: { id: wish.id } });
 });
 
@@ -675,6 +716,8 @@ app.post('/api/registries/:slug/rsvp', requireRegistryAccess, (req, res) => {
   }
   const name = cleanText(req.body?.name, 80);
   if (!name) return res.status(400).json({ error: 'Please add your name so we know who to expect.' });
+  const email = cleanText(req.body?.email, 160) || null;
+  if (!isEmail(email)) return res.status(400).json({ error: 'Add a valid email address, or leave it blank.' });
 
   const attending = req.body?.attending === 'no' ? 'no' : 'yes';
   const pax = attending === 'yes'
@@ -685,6 +728,7 @@ app.post('/api/registries/:slug/rsvp', requireRegistryAccess, (req, res) => {
   const rsvp = {
     id: uid(),
     name,
+    email,
     attending,
     pax,
     note,
@@ -699,8 +743,27 @@ app.post('/api/registries/:slug/rsvp', requireRegistryAccess, (req, res) => {
     attending === 'yes'
       ? `${name} is attending${pax > 1 ? ` with ${pax} people` : ''}.`
       : `${name} can’t make it.`,
+    ...(email ? [`Email: ${email}`] : []),
     ...(note ? ['', `Note: ${note}`] : [])
   ]);
+  if (email && !req.body?.skipGuestEmail) {
+    void sendEmail({
+      to: email,
+      subject: `Your RSVP for ${registryTitle(registry)}`,
+      text: [
+        `Thank you for your RSVP${name ? `, ${name}` : ''}.`,
+        '',
+        attending === 'yes'
+          ? `We’ve recorded that you’re attending${pax > 1 ? ` with ${pax} people` : ''}.`
+          : 'We’ve recorded that you can’t make it.',
+        ...(note ? ['', `Your note: ${note}`] : []),
+        '',
+        `View the registry: ${SITE_URL}/r/${registry.slug}`,
+        '',
+        'Cherish Wish'
+      ].join('\n')
+    });
+  }
   res.status(201).json({ ok: true, rsvp: { id: rsvp.id } });
 });
 
@@ -712,6 +775,8 @@ app.post('/api/registries/:slug/claim', requireRegistryAccess, (req, res) => {
 
   const pathMode = b.path === 'B' ? 'B' : 'A';
   const name = cleanText(b.guestName, 80) || null;
+  const guestEmail = cleanText(b.guestEmail, 160) || null;
+  if (!isEmail(guestEmail)) return res.status(400).json({ error: 'Add a valid email address, or leave it blank.' });
   const wish = typeof b.wish === 'string' ? b.wish.trim().slice(0, 500) : '';
   const giftNote = cleanText(b.giftNote, 300);
   const teamVote = b.teamVote === 'boy' || b.teamVote === 'girl' ? b.teamVote : null;
@@ -730,7 +795,7 @@ app.post('/api/registries/:slug/claim', requireRegistryAccess, (req, res) => {
     }
     const qty = item.wildcard ? 1 : Math.max(1, Math.min(Number(b.qty) || 1, remainingUnits));
     claim = {
-      id: uid(), itemId: item.id, guestName: name, path: 'A', qty, cashAmount: 0,
+      id: uid(), itemId: item.id, guestName: name, guestEmail, path: 'A', qty, cashAmount: 0,
       buyElsewhere: !!b.buyElsewhere, status: 'approved', wish, giftNote, teamVote,
       createdAt: new Date().toISOString()
     };
@@ -745,7 +810,7 @@ app.post('/api/registries/:slug/claim', requireRegistryAccess, (req, res) => {
     }
     const capped = Math.max(1, Math.min(amount, cashCeiling));
     claim = {
-      id: uid(), itemId: item.id, guestName: name, path: 'B', qty: 0, cashAmount: capped,
+      id: uid(), itemId: item.id, guestName: name, guestEmail, path: 'B', qty: 0, cashAmount: capped,
       status: 'approved', wish, giftNote, teamVote,
       createdAt: new Date().toISOString()
     };
@@ -764,10 +829,29 @@ app.post('/api/registries/:slug/claim', requireRegistryAccess, (req, res) => {
     `${name || 'A guest'} ${pathMode === 'A'
       ? `chose ${claim.qty} × ${item.title}`
       : `sent ${formatMoney(claim.cashAmount)} for ${item.title}`}.`,
+    ...(guestEmail ? [`Email: ${guestEmail}`] : []),
     ...(claim.giftNote ? ['', `Gift note: ${claim.giftNote}`] : []),
     ...(claim.wish ? ['', `Wish: ${claim.wish}`] : []),
     ...(teamVote ? ['', `Team guess: ${teamVote === 'boy' ? 'Boy' : 'Girl'}`] : [])
   ]);
+  if (guestEmail) {
+    void sendEmail({
+      to: guestEmail,
+      subject: pathMode === 'A' ? `Thank you for gifting ${item.title}` : 'Thank you for your contribution',
+      text: [
+        `Thank you${name ? `, ${name}` : ''}.`,
+        '',
+        pathMode === 'A'
+          ? `Your gift of ${claim.qty} × ${item.title} has been recorded for ${registryTitle(registry)}.`
+          : `Your PayNow contribution of ${formatMoney(claim.cashAmount)} towards ${item.title} has been recorded for ${registryTitle(registry)}.`,
+        ...(claim.giftNote ? ['', `Your note: ${claim.giftNote}`] : []),
+        '',
+        `View the registry: ${SITE_URL}/r/${registry.slug}`,
+        '',
+        'With love, Cherish Wish'
+      ].join('\n')
+    });
+  }
   res.status(201).json({ ok: true, id: claim.id });
 });
 
@@ -790,6 +874,66 @@ app.post('/api/registries/:slug/admin/login', (req, res) => {
     slug: registry.slug,
     title: registryTitle(registry)
   });
+});
+
+app.post('/api/registries/:slug/admin/forgot-password', async (req, res) => {
+  const registry = getRegistry(req);
+  if (!registry) return res.status(404).json({ error: 'Registry not found.' });
+  if (!emailConfigured()) {
+    return res.status(503).json({ error: 'Password recovery email is not configured yet.' });
+  }
+  const email = cleanText(req.body?.email, 160);
+  const adminEmail = String(registry.config.adminEmail || '').trim();
+  if (email && adminEmail && email.toLowerCase() === adminEmail.toLowerCase()) {
+    const lastRequest = Number(registry.passwordReset?.requestedAt) || 0;
+    if (Date.now() - lastRequest < 60 * 1000) return res.json({ ok: true });
+    const token = crypto.randomBytes(24).toString('hex');
+    registry.passwordReset = {
+      tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
+      expiresAt: Date.now() + 60 * 60 * 1000,
+      requestedAt: Date.now()
+    };
+    persist(registry);
+    const resetUrl = `${SITE_URL}/r/${registry.slug}/admin?reset=${token}`;
+    await sendEmail({
+      to: adminEmail,
+      subject: 'Reset your Cherish Wish admin password',
+      text: [
+        'A password reset was requested for your Cherish Wish registry.',
+        '',
+        `Reset your password here: ${resetUrl}`,
+        '',
+        'This link expires in one hour. If you did not request this, you can ignore this email.'
+      ].join('\n')
+    });
+  }
+  // Always report success so the form cannot be used to discover admin emails.
+  res.json({ ok: true });
+});
+
+app.post('/api/registries/:slug/admin/reset-password', (req, res) => {
+  const registry = getRegistry(req);
+  if (!registry) return res.status(404).json({ error: 'Registry not found.' });
+  const token = String(req.body?.token || '');
+  const password = String(req.body?.password || '');
+  if (password.length < 6) {
+    return res.status(400).json({ error: 'The new admin password must be at least 6 characters.' });
+  }
+  const reset = registry.passwordReset;
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  if (!reset?.tokenHash || !reset.expiresAt || reset.expiresAt < Date.now() || reset.tokenHash !== tokenHash) {
+    return res.status(400).json({ error: 'That reset link is invalid or has expired.' });
+  }
+  registry.adminPasswordHash = hashPassword(password);
+  registry.passwordReset = null;
+  persist(registry);
+  clearSessions((s) => s.slug === registry.slug && s.kind === 'admin');
+  res.json({ ok: true });
+});
+
+app.get('/api/registries/:slug/admin/suggested-items', requireTenantAdmin, (req, res) => {
+  const list = suggestedListFor(store.meta, req.registry.config.suggestedListId);
+  res.json({ list: { id: list.id, label: list.label }, items: list.items || [] });
 });
 
 app.get('/api/registries/:slug/admin/items', requireTenantAdmin, (req, res) => {
@@ -853,6 +997,15 @@ app.put('/api/registries/:slug/admin/items/:id', requireTenantAdmin, (req, res) 
   for (const f of ITEM_FIELDS) if (fields[f] !== undefined) item[f] = fields[f];
   persist(registry);
   res.json({ ok: true, item });
+});
+
+app.delete('/api/registries/:slug/admin/items', requireTenantAdmin, (req, res) => {
+  const registry = req.registry;
+  const removed = new Set(registry.items.filter((item) => !item.permanent && !item.wildcard).map((item) => item.id));
+  registry.items = registry.items.filter((item) => item.permanent || item.wildcard || !removed.has(item.id));
+  registry.claims = registry.claims.filter((claim) => !removed.has(claim.itemId));
+  persist(registry);
+  res.json({ ok: true, removed: removed.size });
 });
 
 app.delete('/api/registries/:slug/admin/items/:id', requireTenantAdmin, (req, res) => {
@@ -1222,35 +1375,58 @@ app.get('/api/developer/registries', (req, res) => {
   });
 });
 
-app.get('/api/developer/suggested-items', (req, res) => {
-  res.json({ items: store.meta.suggestedItems || seedItems() });
+app.get('/api/developer/suggested-lists', (req, res) => {
+  normalizeSuggestedLists(store.meta);
+  res.json({
+    lists: store.meta.suggestedLists,
+    defaultId: store.meta.defaultSuggestedListId
+  });
 });
 
-app.put('/api/developer/suggested-items', (req, res) => {
-  const incoming = Array.isArray(req.body?.items) ? req.body.items : null;
-  if (!incoming) return res.status(400).json({ error: 'Send an items array.' });
-  if (incoming.length > 100) return res.status(400).json({ error: 'Keep the suggested list under 100 items.' });
+app.put('/api/developer/suggested-lists', (req, res) => {
+  const incoming = Array.isArray(req.body?.lists) ? req.body.lists : null;
+  if (!incoming) return res.status(400).json({ error: 'Send a lists array.' });
+  if (!incoming.length) return res.status(400).json({ error: 'Keep at least one standard registry list.' });
+  if (incoming.length > 20) return res.status(400).json({ error: 'Keep the number of standard registry lists under 20.' });
 
-  const items = [];
-  for (const raw of incoming) {
-    const fields = cleanItemFields(raw || {});
-    if (!fields.title) return res.status(400).json({ error: 'Every suggested item needs a title.' });
-    items.push({
-      id: cleanText(raw?.id, 80) || `suggested-${crypto.randomBytes(4).toString('hex')}`,
-      category: fields.category || raw?.category || 'stocking-stuffers',
-      title: fields.title,
-      image: fields.image || null,
-      priceSGD: fields.priceSGD ?? 0,
-      needed: fields.needed ?? 1,
-      note: fields.note || '',
-      link: fields.link || null
+  const lists = [];
+  for (const [listIndex, rawList] of incoming.entries()) {
+    const rawItems = Array.isArray(rawList?.items) ? rawList.items : [];
+    if (rawItems.length > 100) return res.status(400).json({ error: 'Keep each suggested list under 100 items.' });
+    const items = [];
+    for (const raw of rawItems) {
+      const fields = cleanItemFields(raw || {});
+      if (!fields.title) return res.status(400).json({ error: 'Every suggested item needs a title.' });
+      items.push({
+        id: cleanText(raw?.id, 80) || `suggested-${crypto.randomBytes(4).toString('hex')}`,
+        category: fields.category || raw?.category || 'stocking-stuffers',
+        title: fields.title,
+        image: fields.image || null,
+        priceSGD: fields.priceSGD ?? 0,
+        needed: fields.needed ?? 1,
+        note: fields.note || '',
+        link: fields.link || null
+      });
+    }
+    const fallbackId = listIndex === 0 ? DEFAULT_SUGGESTED_LIST_ID : `registry-list-${listIndex + 1}`;
+    lists.push({
+      id: cleanText(rawList?.id, 80).toLowerCase().replace(/[^a-z0-9-]/g, '-') || fallbackId,
+      label: cleanText(rawList?.label, 80) || `Registry list ${listIndex + 1}`,
+      items
     });
   }
 
-  store.meta.suggestedItems = items;
+  store.meta.suggestedLists = lists;
+  store.meta.defaultSuggestedListId = lists.some((list) => list.id === req.body?.defaultId)
+    ? req.body.defaultId
+    : lists[0].id;
   store.meta.updatedAt = new Date().toISOString();
   saveStore(store);
-  res.json({ ok: true, items });
+  res.json({
+    ok: true,
+    lists: store.meta.suggestedLists,
+    defaultId: store.meta.defaultSuggestedListId
+  });
 });
 
 app.get('/api/developer/registries/:slug', (req, res) => {

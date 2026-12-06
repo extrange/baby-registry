@@ -143,6 +143,7 @@ function defaultConfig() {
     /* Gifts are always part of every registry. */
     surpriseTitle: 'Surprise Us',
     surpriseNote: 'Prefer to choose something yourself? Pick anything you love for the little one — or chip in via PayNow and we’ll do the shopping.',
+    suggestedListId: DEFAULT_SUGGESTED_LIST_ID,
 
     /* Contact + payment */
     contact: '',
@@ -322,15 +323,58 @@ export function normalizeRegistry(registry, fallbackSlug = 'our-baby') {
   registry.wishes = Array.isArray(registry.wishes) ? registry.wishes : [];
   registry.rsvps = Array.isArray(registry.rsvps) ? registry.rsvps : [];
   registry.events = Array.isArray(registry.events) ? registry.events : [];
+  registry.passwordReset = registry.passwordReset && typeof registry.passwordReset === 'object'
+    ? registry.passwordReset
+    : null;
 
   ensureSurpriseItem(registry);
   return registry;
 }
 
+export const DEFAULT_SUGGESTED_LIST_ID = 'baby-essentials';
+
+export function defaultSuggestedLists() {
+  return [
+    { id: DEFAULT_SUGGESTED_LIST_ID, label: 'Baby essentials', items: seedItems() }
+  ];
+}
+
+export function normalizeSuggestedLists(meta) {
+  if (!meta || typeof meta !== 'object') return defaultMeta();
+  if (!Array.isArray(meta.suggestedLists) || !meta.suggestedLists.length) {
+    meta.suggestedLists = [{
+      id: DEFAULT_SUGGESTED_LIST_ID,
+      label: 'Baby essentials',
+      items: Array.isArray(meta.suggestedItems) ? meta.suggestedItems : seedItems()
+    }];
+  }
+  const seen = new Set();
+  meta.suggestedLists = meta.suggestedLists
+    .filter((list) => list && typeof list === 'object')
+    .map((list, index) => {
+      const fallbackId = index === 0 ? DEFAULT_SUGGESTED_LIST_ID : `registry-list-${index + 1}`;
+      let id = String(list.id || fallbackId).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '') || fallbackId;
+      while (seen.has(id)) id = `${id}-${index + 1}`;
+      seen.add(id);
+      return {
+        id,
+        label: String(list.label || `Registry list ${index + 1}`).trim().slice(0, 80),
+        items: Array.isArray(list.items) ? list.items : []
+      };
+    });
+  if (!meta.suggestedLists.length) meta.suggestedLists = defaultSuggestedLists();
+  if (!meta.suggestedLists.some((list) => list.id === meta.defaultSuggestedListId)) {
+    meta.defaultSuggestedListId = meta.suggestedLists[0].id;
+  }
+  delete meta.suggestedItems;
+  return meta;
+}
+
 export function defaultMeta() {
   return {
     developerPasswordHash: hashPassword(process.env.DEVELOPER_PASSWORD || DEVELOPER_PASSWORD_DEFAULT),
-    suggestedItems: seedItems(),
+    suggestedLists: defaultSuggestedLists(),
+    defaultSuggestedListId: DEFAULT_SUGGESTED_LIST_ID,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
   };
@@ -349,7 +393,7 @@ export function normalizeStore(store) {
   if (store.registries && typeof store.registries === 'object' && !Array.isArray(store.registries)) {
     if (!store.meta) store.meta = defaultMeta();
     if (!store.meta.developerPasswordHash) store.meta.developerPasswordHash = defaultMeta().developerPasswordHash;
-    if (!Array.isArray(store.meta.suggestedItems)) store.meta.suggestedItems = seedItems();
+    normalizeSuggestedLists(store.meta);
     for (const [slug, registry] of Object.entries(store.registries)) {
       store.registries[slug] = normalizeRegistry(registry, slug);
       store.registries[slug].slug = slug;
@@ -375,7 +419,7 @@ export function normalizeStore(store) {
     }, slug);
 
     const meta = store.meta || defaultMeta();
-    if (!Array.isArray(meta.suggestedItems)) meta.suggestedItems = seedItems();
+    normalizeSuggestedLists(meta);
     return {
       meta,
       registries: { [slug]: registry }
@@ -383,7 +427,7 @@ export function normalizeStore(store) {
   }
 
   const meta = store.meta || defaultMeta();
-  if (!Array.isArray(meta.suggestedItems)) meta.suggestedItems = seedItems();
+  normalizeSuggestedLists(meta);
   return {
     meta,
     registries: {}

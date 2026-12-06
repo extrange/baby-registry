@@ -3,7 +3,7 @@ import { formatDate, showBirthdayPredictions, showGenderPredictions } from '../l
 import { backdropPanelStyle, hasBackdrop as backdropExists, isLogoBackdrop } from '../lib/backdrops.js';
 import WishForm from './WishForm.jsx';
 
-export default function WishesSection({ config, wishes = [], votes = { boy: 0, girl: 0 }, onSubmitted }) {
+export default function WishesSection({ config, wishes = [], votes = { boy: 0, girl: 0 }, guest, onSubmitted }) {
   const genderOn = showGenderPredictions(config);
   const birthdayOn = showBirthdayPredictions(config);
   const hasBackdrop = backdropExists(config.wishBackdrop);
@@ -52,6 +52,7 @@ export default function WishesSection({ config, wishes = [], votes = { boy: 0, g
             <div className="wish-form-wrap">
               <WishForm
                 config={config}
+                guest={guest}
                 onSubmitted={onSubmitted}
                 onSuccess={() => {
                   setSent(true);

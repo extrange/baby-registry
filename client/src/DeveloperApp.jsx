@@ -19,7 +19,11 @@ export default function DeveloperApp() {
   const [newPw2, setNewPw2] = useState('');
   const [pwMsg, setPwMsg] = useState('');
   const [query, setQuery] = useState('');
-  const [suggested, setSuggested] = useState([]);
+  const [suggestedLists, setSuggestedLists] = useState([]);
+  const [defaultListId, setDefaultListId] = useState('');
+  const [activeListId, setActiveListId] = useState('');
+  const [listLabel, setListLabel] = useState('');
+  const [newListLabel, setNewListLabel] = useState('');
   const [suggestedEditing, setSuggestedEditing] = useState(null);
   const [suggestedBusy, setSuggestedBusy] = useState(false);
   const [suggestedMsg, setSuggestedMsg] = useState('');
@@ -27,10 +31,13 @@ export default function DeveloperApp() {
   const load = useCallback(async () => {
     const [res, suggestedRes] = await Promise.all([
       api.registries(),
-      api.suggestedItems()
+      api.suggestedLists()
     ]);
     setData(res);
-    setSuggested(suggestedRes.items || []);
+    const lists = suggestedRes.lists || [];
+    setSuggestedLists(lists);
+    setDefaultListId(suggestedRes.defaultId || lists[0]?.id || '');
+    setActiveListId((current) => (lists.some((list) => list.id === current) ? current : lists[0]?.id || ''));
   }, [api]);
 
   useEffect(() => {
@@ -131,19 +138,72 @@ export default function DeveloperApp() {
     }
   };
 
-  const persistSuggested = async (items, message) => {
+  const activeList = suggestedLists.find((list) => list.id === activeListId) || suggestedLists[0] || null;
+  const suggested = activeList?.items || [];
+
+  useEffect(() => {
+    setListLabel(activeList?.label || '');
+    setSuggestedEditing(null);
+  }, [activeListId, activeList?.label]);
+
+  const persistLists = async (lists, message, nextDefaultId = defaultListId) => {
     setSuggestedBusy(true);
     setError('');
     setSuggestedMsg('');
     try {
-      const res = await api.saveSuggestedItems(items);
-      setSuggested(res.items || items);
+      const res = await api.saveSuggestedLists(lists, nextDefaultId);
+      setSuggestedLists(res.lists || lists);
+      setDefaultListId(res.defaultId || nextDefaultId);
+      if (!(res.lists || lists).some((list) => list.id === activeListId)) {
+        setActiveListId((res.lists || lists)[0]?.id || '');
+      }
       setSuggestedMsg(message);
     } catch (err) {
       setError(err.message);
     } finally {
       setSuggestedBusy(false);
     }
+  };
+
+  const persistSuggested = async (items, message) => {
+    if (!activeList) return;
+    const nextLists = suggestedLists.map((list) => (
+      list.id === activeList.id ? { ...list, items } : list
+    ));
+    await persistLists(nextLists, message);
+  };
+
+  const saveListLabel = async () => {
+    if (!activeList) return;
+    if (!listLabel.trim()) return setSuggestedMsg('Give this standard registry a name.');
+    const nextLists = suggestedLists.map((list) => (
+      list.id === activeList.id ? { ...list, label: listLabel.trim() } : list
+    ));
+    await persistLists(nextLists, 'Standard registry name saved.');
+  };
+
+  const addSuggestedList = async () => {
+    const label = newListLabel.trim() || 'New registry';
+    const id = `registry-${Date.now().toString(36)}`;
+    const nextLists = [...suggestedLists, { id, label, items: [] }];
+    await persistLists(nextLists, 'Standard registry added.');
+    setActiveListId(id);
+    setNewListLabel('');
+  };
+
+  const deleteSuggestedList = async () => {
+    if (!activeList) return;
+    if (suggestedLists.length <= 1) return setSuggestedMsg('Keep at least one standard registry.');
+    if (!window.confirm(`Delete the “${activeList.label}” standard registry? This does not affect existing registries.`)) return;
+    const nextLists = suggestedLists.filter((list) => list.id !== activeList.id);
+    const nextDefault = activeList.id === defaultListId ? nextLists[0].id : defaultListId;
+    await persistLists(nextLists, 'Standard registry deleted.', nextDefault);
+    setActiveListId(nextLists[0].id);
+  };
+
+  const makeDefaultList = async () => {
+    if (!activeList) return;
+    await persistLists(suggestedLists, `“${activeList.label}” is now the default for new registries.`, activeList.id);
   };
 
   const saveSuggestedItem = async () => {
@@ -167,7 +227,7 @@ export default function DeveloperApp() {
   };
 
   const removeSuggestedItem = async (item) => {
-    if (!window.confirm(`Remove “${item.title}” from the suggested list?`)) return;
+    if (!window.confirm(`Remove “${item.title}” from “${activeList?.label || 'this list'}”?`)) return;
     await persistSuggested(suggested.filter((existing) => existing.id !== item.id), 'Suggested item removed.');
   };
 
@@ -238,13 +298,51 @@ export default function DeveloperApp() {
 
         <section className="admin-panel">
           <div className="panel-heading-row">
-            <h2>Suggested registry list</h2>
-            <button type="button" className="btn-mini"
+            <h2>Standard registry configs</h2>
+            <button type="button" className="btn-mini" disabled={!activeList}
               onClick={() => setSuggestedEditing({ title: '', link: '', image: '', priceSGD: 10, needed: 1, note: '' })}>
               + Add item
             </button>
           </div>
-          <p className="admin-intro">This is the standard list used when someone creates a registry with the Suggested list option.</p>
+          <p className="admin-intro">These lists power the Suggested list option and the recommendations shown in registry admin. Add one for each type of registry you support.</p>
+
+          <div className="dev-list-controls">
+            <div>
+              <label className="field-label" htmlFor="dev-list">Standard registry</label>
+              <select id="dev-list" className="select" value={activeList?.id || ''} onChange={(e) => { setSuggestedMsg(''); setActiveListId(e.target.value); }}>
+                {suggestedLists.map((list) => (
+                  <option key={list.id} value={list.id}>
+                    {list.label} ({list.items?.length || 0} items){list.id === defaultListId ? ' · default' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="dev-list-new">
+              <label className="field-label" htmlFor="dev-new-list">New config</label>
+              <div className="upload-row">
+                <input id="dev-new-list" className="input" placeholder="e.g. Housewarming" value={newListLabel}
+                  onChange={(e) => setNewListLabel(e.target.value)} />
+                <button type="button" className="btn-mini" onClick={addSuggestedList} disabled={suggestedBusy}>+ Add config</button>
+              </div>
+            </div>
+          </div>
+
+          {activeList && (
+            <div className="dev-list-label-row">
+              <input className="input" aria-label="Config name" value={listLabel}
+                onChange={(e) => setListLabel(e.target.value)} />
+              <button type="button" className="btn-mini" onClick={saveListLabel} disabled={suggestedBusy}>Save name</button>
+              <button type="button" className="btn-ghost" style={{ padding: '7px 13px', fontSize: '0.82rem' }}
+                onClick={makeDefaultList} disabled={suggestedBusy || defaultListId === activeList.id}>
+                {defaultListId === activeList.id ? 'Default config' : 'Make default'}
+              </button>
+              <button type="button" className="btn-ghost" style={{ padding: '7px 13px', fontSize: '0.82rem', color: 'var(--berry)' }}
+                onClick={deleteSuggestedList} disabled={suggestedBusy || suggestedLists.length <= 1}>
+                Delete config
+              </button>
+            </div>
+          )}
+
           {suggestedMsg && <p className="admin-success">{suggestedMsg}</p>}
 
           {suggestedEditing && (

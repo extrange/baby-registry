@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { checkSlug, createRegistry, PUBLIC_SITE_URL, setAdminTokenForSlug, tenantAdminApi } from './api.js';
+import { checkSlug, createRegistry, fetchSuggestedLists, PUBLIC_SITE_URL, setAdminTokenForSlug, tenantAdminApi } from './api.js';
 import { isValidSlug, slugify } from './lib/helpers.js';
 import { DEFAULT_THEME_COLOR } from './lib/theme.js';
 import { buildOwnerSummary, buildOwnerSubject } from './lib/share.js';
@@ -41,7 +41,8 @@ const EMPTY_FORM = {
   accessPassword: '',
   adminPassword: '',
   adminPasswordConfirm: '',
-  template: 'suggested'
+  template: 'suggested',
+  suggestedListId: ''
 };
 
 function fromLocalInput(value) {
@@ -78,9 +79,28 @@ export default function CreateApp() {
   const [emailStatus, setEmailStatus] = useState('');
   const [emailSaving, setEmailSaving] = useState(false);
   const [notifyEmail, setNotifyEmail] = useState(true);
+  const [suggestedLists, setSuggestedLists] = useState([]);
+  const [defaultListId, setDefaultListId] = useState('');
 
   useEffect(() => {
     document.title = 'Cherish Wish — Create a registry';
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchSuggestedLists()
+      .then((res) => {
+        if (cancelled) return;
+        const lists = Array.isArray(res.lists) ? res.lists : [];
+        setSuggestedLists(lists);
+        setDefaultListId(res.defaultId || lists[0]?.id || '');
+        setForm((current) => ({
+          ...current,
+          suggestedListId: current.suggestedListId || res.defaultId || lists[0]?.id || ''
+        }));
+      })
+      .catch(() => { /* keep the default list fallback */ });
+    return () => { cancelled = true; };
   }, []);
 
   const previewSlug = form.slug || slugify(`${form.motherName}-${form.fatherName}`) || 'your-baby';
@@ -225,8 +245,8 @@ export default function CreateApp() {
     };
 
     if (!form.motherName.trim() && !form.fatherName.trim()) {
-      addError('c-mother', 'Add at least one parent name.');
-      addError('c-father', 'Add at least one parent name.');
+      addError('c-mother', 'Add your name to continue.');
+      addError('c-father', 'Add your name to continue.');
     }
     if (!slugFormatOk) addError('c-slug', 'Registry URLs use 3–60 lowercase letters, numbers or hyphens.');
     if (form.mode === 'expecting' && !form.dueDate) addError('c-due', 'Add an estimated due date, or choose “Baby just born”.');
@@ -420,8 +440,8 @@ export default function CreateApp() {
             <section className="create-section">
               <h2>1. The family</h2>
               <div className="form-grid">
-                <div><label className="field-label" htmlFor="c-mother">Mother’s name</label><input id="c-mother" className={inputClass('c-mother')} value={form.motherName} onChange={(e) => setField('motherName', e.target.value)} placeholder="e.g. Aurora" aria-invalid={!!fieldErrors['c-mother']} /></div>
-                <div><label className="field-label" htmlFor="c-father">Father’s name</label><input id="c-father" className={inputClass('c-father')} value={form.fatherName} onChange={(e) => setField('fatherName', e.target.value)} placeholder="e.g. Elias" aria-invalid={!!fieldErrors['c-father']} /></div>
+                <div><label className="field-label" htmlFor="c-mother">Your name</label><input id="c-mother" className={inputClass('c-mother')} value={form.motherName} onChange={(e) => setField('motherName', e.target.value)} placeholder="e.g. Aurora" aria-invalid={!!fieldErrors['c-mother']} /></div>
+                <div><label className="field-label" htmlFor="c-father">Partner’s name (optional)</label><input id="c-father" className={inputClass('c-father')} value={form.fatherName} onChange={(e) => setField('fatherName', e.target.value)} placeholder="e.g. Elias" aria-invalid={!!fieldErrors['c-father']} /></div>
                 <div><label className="field-label" htmlFor="c-baby">Baby’s name (optional)</label><input id="c-baby" className="input" value={form.babyName} onChange={(e) => setField('babyName', e.target.value)} placeholder="Used in the baby registry heading" /></div>
               </div>
 
@@ -518,12 +538,12 @@ export default function CreateApp() {
                   <label className="check-row">
                     <input type="checkbox" checked={form.genderPredictionsEnabled}
                       onChange={(e) => setField('genderPredictionsEnabled', e.target.checked)} />
-                    <span>Let guests pick Team Boy or Team Girl</span>
+                    <span>Team Boy or Team Girl</span>
                   </label>
                   <label className="check-row">
                     <input type="checkbox" checked={form.birthdayPredictionsEnabled}
                       onChange={(e) => setField('birthdayPredictionsEnabled', e.target.checked)} />
-                    <span>Let guests guess the baby’s birthday</span>
+                    <span>Guess the baby’s birthday</span>
                   </label>
                 </>
               )}
@@ -557,7 +577,7 @@ export default function CreateApp() {
             </section>
 
             <section className="create-section">
-              <h2>4. Baby registry</h2>
+              <h2>4. Registry</h2>
               <p className="section-sub" style={{ marginTop: -6 }}>Start with a ready-made registry or add your own items later in the admin.</p>
               <div className="radio-row">
                 <button type="button" className={`radio-card ${form.template === 'suggested' ? 'active' : ''}`}
@@ -569,9 +589,20 @@ export default function CreateApp() {
                   Add later
                 </button>
               </div>
+              {form.template === 'suggested' && suggestedLists.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <label className="field-label" htmlFor="c-suggested-list">Standard registry list</label>
+                  <select id="c-suggested-list" className="select" value={form.suggestedListId || defaultListId}
+                    onChange={(e) => setField('suggestedListId', e.target.value)}>
+                    {suggestedLists.map((list) => (
+                      <option key={list.id} value={list.id}>{list.label} ({list.count} items)</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <p className="field-hint">
                 {form.template === 'suggested'
-                  ? 'Starts with a standard list of baby essentials you can edit or remove.'
+                  ? 'Starts with a standard list you can edit or remove.'
                   : 'Starts with just the Surprise Us card. Add items any time from the admin.'}
               </p>
             </section>

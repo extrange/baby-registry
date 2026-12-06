@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import Modal from './Modal.jsx';
 import { formatDateTime } from '../lib/helpers.js';
+import { validGuestEmail } from '../lib/guest.js';
 
-export default function RsvpModal({ config, onClose, onSubmitted }) {
-  const [name, setName] = useState('');
+export default function RsvpModal({ config, guest, onClose, onSubmitted }) {
+  const [name, setName] = useState(guest?.name || '');
+  const [email, setEmail] = useState(guest?.email || '');
   const [attending, setAttending] = useState('yes');
   const [pax, setPax] = useState(1);
   const [note, setNote] = useState('');
@@ -14,8 +16,12 @@ export default function RsvpModal({ config, onClose, onSubmitted }) {
     event.preventDefault();
     setBusy(true);
     setError('');
+    if (!validGuestEmail(email)) {
+      setBusy(false);
+      return setError('Add a valid email address, or leave it blank.');
+    }
     try {
-      await onSubmitted({ name: name.trim(), attending, pax: attending === 'yes' ? pax : 0, note: note.trim() });
+      await onSubmitted({ name: name.trim(), email: email.trim(), attending, pax: attending === 'yes' ? pax : 0, note: note.trim() });
       onClose();
     } catch (err) {
       setError(err.message || 'RSVP didn’t send — please try again.');
@@ -33,9 +39,13 @@ export default function RsvpModal({ config, onClose, onSubmitted }) {
       onClose={onClose}
     >
       <form onSubmit={submit}>
-        <label className="field-label" htmlFor="rsvp-name">Your name</label>
-        <input id="rsvp-name" className="input" required maxLength={80} value={name}
-          onChange={(e) => setName(e.target.value)} placeholder="Who should we look out for?" autoFocus />
+        <span className="field-label">Your name / email</span>
+        <div className="guest-identity-grid">
+          <input id="rsvp-name" className="input" required maxLength={80} value={name}
+            onChange={(e) => setName(e.target.value)} placeholder="Your name" autoFocus aria-label="Your name" />
+          <input id="rsvp-email" className="input" type="email" maxLength={160} value={email}
+            onChange={(e) => setEmail(e.target.value)} placeholder="Email (optional)" aria-label="Your email" />
+        </div>
 
         <span className="field-label">Can you make it?</span>
         <div className="radio-row">
@@ -67,7 +77,6 @@ export default function RsvpModal({ config, onClose, onSubmitted }) {
           <button type="submit" className="btn-primary" disabled={busy || !name.trim()}>
             {busy ? 'Sending…' : attending === 'yes' ? 'Count us in' : 'Send our love'}
           </button>
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
         </div>
       </form>
     </Modal>

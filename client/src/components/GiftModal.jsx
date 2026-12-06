@@ -2,8 +2,9 @@ import { useState } from 'react';
 import Modal from './Modal.jsx';
 import { assetUrl } from '../api.js';
 import { defaultPayNowAmount, formatSGD, remainingUnits } from '../lib/helpers.js';
+import { validGuestEmail } from '../lib/guest.js';
 
-export default function GiftModal({ item, config, initialPath, onClose, onSubmitted }) {
+export default function GiftModal({ item, config, guest, initialPath, onClose, onSubmitted }) {
   const isWild = !!item.wildcard;
   const configuredDefault = Math.max(1, Number(config.paynowDefaultAmount) || 10);
   const estimatedTotal = (Number(item.priceSGD) || 0) * (Number(item.needed) || 1);
@@ -13,7 +14,8 @@ export default function GiftModal({ item, config, initialPath, onClose, onSubmit
   const [path, setPath] = useState(initialPath === 'B' ? 'B' : 'A');
   const [qty, setQty] = useState(1);
   const [cashAmount, setCashAmount] = useState(String(suggestedAmount));
-  const [guestName, setGuestName] = useState('');
+  const [guestName, setGuestName] = useState(guest?.name || '');
+  const [guestEmail, setGuestEmail] = useState(guest?.email || '');
   const [giftNote, setGiftNote] = useState('');
   const [buyElsewhere, setBuyElsewhere] = useState(false);
   const [error, setError] = useState('');
@@ -34,17 +36,23 @@ export default function GiftModal({ item, config, initialPath, onClose, onSubmit
   const submit = async () => {
     setBusy(true);
     setError('');
+    if (!validGuestEmail(guestEmail)) {
+      setBusy(false);
+      return setError('Add a valid email address, or leave it blank.');
+    }
     try {
       if (path === 'A') {
         await onSubmitted({
           itemId: item.id, path: 'A', qty, buyElsewhere,
           guestName: guestName.trim(),
+          guestEmail: guestEmail.trim(),
           giftNote: isWild ? giftNote.trim() : ''
         });
       } else {
         await onSubmitted({
           itemId: item.id, path: 'B', cashAmount: Number(cashAmount),
           guestName: guestName.trim(),
+          guestEmail: guestEmail.trim(),
           giftNote: isWild ? giftNote.trim() : ''
         });
       }
@@ -194,16 +202,29 @@ export default function GiftModal({ item, config, initialPath, onClose, onSubmit
         </div>
       )}
 
-      <label className="field-label" htmlFor="gift-name">Your name (optional)</label>
-      <input
-        id="gift-name"
-        className="input"
-        maxLength={80}
-        value={guestName}
-        onChange={(e) => setGuestName(e.target.value)}
-        placeholder="So we know who to thank"
-      />
-      <p className="field-hint">Especially helpful for matching PayNow transfers.</p>
+      <span className="field-label">Your name / email</span>
+      <div className="guest-identity-grid">
+        <input
+          id="gift-name"
+          className="input"
+          maxLength={80}
+          value={guestName}
+          onChange={(e) => setGuestName(e.target.value)}
+          placeholder="Your name"
+          aria-label="Your name"
+        />
+        <input
+          id="gift-email"
+          className="input"
+          type="email"
+          maxLength={160}
+          value={guestEmail}
+          onChange={(e) => setGuestEmail(e.target.value)}
+          placeholder="Email (optional)"
+          aria-label="Your email"
+        />
+      </div>
+      <p className="field-hint">So we can send your confirmation and keep the family updated.</p>
 
       {error && <div className="error-note">{error}</div>}
       {busy ? (
@@ -214,7 +235,6 @@ export default function GiftModal({ item, config, initialPath, onClose, onSubmit
             disabled={path === 'B' && !(Number(cashAmount) > 0)}>
             {path === 'A' ? (isWild ? 'Count me in' : 'Gift This') : 'I’ve Sent via PayNow!'}
           </button>
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
         </div>
       )}
     </Modal>

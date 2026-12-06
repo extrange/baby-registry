@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
-  defaultStore, normalizeStore, normalizeRegistry, seedItems,
+  defaultStore, defaultMeta, normalizeStore, normalizeRegistry, normalizeSuggestedLists, seedItems,
   hashPassword, verifyPassword, sha256, slugify, isValidSlug, uniqueSlug, uniqueRandomSlug,
-  SURPRISE_ID
+  SURPRISE_ID, DEFAULT_SUGGESTED_LIST_ID
 } from './store.mjs';
 
 describe('multi-registry store', () => {
@@ -26,6 +26,23 @@ describe('multi-registry store', () => {
       link: 'https://s.shopee.sg/4qHl3WNlsC'
     });
     expect(items.find((i) => i.id === 'huggies-platinum-nb')?.needed).toBe(3);
+  });
+});
+
+describe('standard suggested lists', () => {
+  it('starts with a default baby essentials list', () => {
+    const meta = defaultMeta();
+    expect(meta.defaultSuggestedListId).toBe(DEFAULT_SUGGESTED_LIST_ID);
+    expect(meta.suggestedLists).toHaveLength(1);
+    expect(meta.suggestedLists[0].items).toHaveLength(15);
+  });
+
+  it('migrates the old single suggestedItems array', () => {
+    const meta = { suggestedItems: [{ id: 'kept', title: 'Kept item' }] };
+    normalizeSuggestedLists(meta);
+    expect(meta.suggestedItems).toBeUndefined();
+    expect(meta.suggestedLists[0].id).toBe(DEFAULT_SUGGESTED_LIST_ID);
+    expect(meta.suggestedLists[0].items[0].title).toBe('Kept item');
   });
 });
 
@@ -97,6 +114,7 @@ describe('normalizeRegistry()', () => {
     expect(registry.config.paynowDefaultAmount).toBe(10);
     expect(registry.config.adminEmail).toBe('');
     expect(registry.config.emailNotifications).toBe(false);
+    expect(registry.config.suggestedListId).toBe(DEFAULT_SUGGESTED_LIST_ID);
     expect(registry.config.wishBackdrop).toBe('');
     expect(registry.wishes).toEqual([]);
     expect(registry.rsvps).toEqual([]);

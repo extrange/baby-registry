@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { showBirthdayPredictions, showGenderPredictions } from '../lib/helpers.js';
+import { validGuestEmail } from '../lib/guest.js';
 
-export default function WishForm({ config, onSubmitted, onSuccess, onCancel }) {
+export default function WishForm({ config, guest, onSubmitted, onSuccess, onCancel }) {
   const [message, setMessage] = useState('');
-  const [name, setName] = useState('');
+  const [name, setName] = useState(guest?.name || '');
+  const [email, setEmail] = useState(guest?.email || '');
   const [vote, setVote] = useState(null);
   const [predictedBirthday, setPredictedBirthday] = useState('');
   const [attending, setAttending] = useState('yes');
@@ -14,21 +16,29 @@ export default function WishForm({ config, onSubmitted, onSuccess, onCancel }) {
   const birthdayOn = showBirthdayPredictions(config);
   const rsvpOn = !!(config.eventEnabled && config.rsvpEnabled);
 
+  useEffect(() => {
+    if (!name && guest?.name) setName(guest.name);
+    if (!email && guest?.email) setEmail(guest.email);
+  }, [guest?.name, guest?.email]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const submit = async (event) => {
     event.preventDefault();
     if (rsvpOn && !name.trim()) return setError('Add your name so we know who to expect.');
+    if (!validGuestEmail(email)) return setError('Add a valid email address, or leave it blank.');
     setBusy(true);
     setError('');
     try {
       await onSubmitted({
         message: message.trim(),
         name: name.trim(),
+        email: email.trim(),
         vote: genderOn ? vote : null,
         predictedBirthday: birthdayOn ? predictedBirthday : '',
         rsvp: rsvpOn ? { attending, pax: attending === 'yes' ? pax : 0 } : null
       });
       setMessage('');
       setName('');
+      setEmail('');
       setVote(null);
       setPredictedBirthday('');
       setAttending('yes');
@@ -59,18 +69,30 @@ export default function WishForm({ config, onSubmitted, onSuccess, onCancel }) {
       />
       <span className="char-count">{message.length}/600</span>
 
-      <label className="field-label" htmlFor="wish-name">
-        {rsvpOn ? 'Your name (required for your RSVP)' : 'Sign off with your name'}
-      </label>
-      <input
-        id="wish-name"
-        className="input"
-        placeholder={rsvpOn ? 'Who should we look out for?' : 'Your name — or leave blank to sign off as “A little secret”'}
-        maxLength={60}
-        required={rsvpOn}
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-      />
+      <span className="field-label">Your name / email</span>
+      <div className="guest-identity-grid">
+        <input
+          id="wish-name"
+          className="input"
+          placeholder="Your name"
+          maxLength={60}
+          required={rsvpOn}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          aria-label="Your name"
+        />
+        <input
+          id="wish-email"
+          className="input"
+          type="email"
+          placeholder="Email (optional)"
+          maxLength={160}
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          aria-label="Your email"
+        />
+      </div>
+      <p className="field-hint">We’ll remember these for your gift or RSVP.</p>
 
       {(genderOn || birthdayOn) && (
         <fieldset className="prediction-box">

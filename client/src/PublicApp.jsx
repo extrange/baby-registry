@@ -5,6 +5,7 @@ import WishesSection from './components/WishesSection.jsx';
 import GiftModal from './components/GiftModal.jsx';
 import ThankYouModal from './components/ThankYouModal.jsx';
 import PasswordGate from './components/PasswordGate.jsx';
+import { loadGuest, saveGuest } from './lib/guest.js';
 import {
   countdownTo, eventTypeLabel, familyName, formatDate, formatDateTime, isFull
 } from './lib/helpers.js';
@@ -21,6 +22,7 @@ export default function PublicApp({ slug }) {
   const [gift, setGift] = useState(null);
   const [thankYou, setThankYou] = useState(null);
   const [toast, setToast] = useState(null);
+  const [guest, setGuest] = useState(() => loadGuest(slug));
 
   useEffect(() => {
     let cancelled = false;
@@ -101,6 +103,7 @@ export default function PublicApp({ slug }) {
     try {
       const itemTitle = gift?.item?.title || '';
       await api.claim(payload);
+      setGuest(saveGuest(slug, { name: payload.guestName, email: payload.guestEmail }));
       setData(await api.state());
       setThankYou({ type: payload.path === 'B' ? 'paynow' : 'gift', itemTitle });
     } catch (err) {
@@ -111,12 +114,15 @@ export default function PublicApp({ slug }) {
   const submitWish = async (payload) => {
     try {
       await api.wish(payload);
+      setGuest(saveGuest(slug, { name: payload.name, email: payload.email }));
       if (payload.rsvp) {
         await api.rsvp({
           name: payload.name,
+          email: payload.email,
           attending: payload.rsvp.attending,
           pax: payload.rsvp.pax,
-          note: payload.message.slice(0, 300)
+          note: payload.message.slice(0, 300),
+          skipGuestEmail: true
         });
       }
       api.state().then(setData).catch(() => { /* keep the success state */ });
@@ -217,6 +223,7 @@ export default function PublicApp({ slug }) {
         config={config}
         wishes={wishes}
         votes={predictions.gender}
+        guest={guest}
         onSubmitted={submitWish}
       />
 
@@ -274,6 +281,7 @@ export default function PublicApp({ slug }) {
         <GiftModal
           item={gift.item}
           config={config}
+          guest={guest}
           initialPath={gift.path}
           onClose={() => setGift(null)}
           onSubmitted={submitGift}

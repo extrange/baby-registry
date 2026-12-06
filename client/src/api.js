@@ -65,6 +65,10 @@ export function checkSlug(slug) {
   return request(`/api/slug-available?slug=${encodeURIComponent(slug)}`);
 }
 
+export function fetchSuggestedLists() {
+  return request('/api/suggested-lists');
+}
+
 export function tenantApi(slug) {
   const base = `/api/registries/${encodeURIComponent(slug)}`;
   const token = () => readSession(adminKey(slug)) || readSession(accessKey(slug)) || readSession(DEV_KEY);
@@ -107,6 +111,8 @@ export function tenantAdminApi(slug) {
       writeSession(adminKey(slug), res.token);
       return res;
     },
+    requestPasswordReset: (email) => request(`${base}/forgot-password`, { method: 'POST', body: { email } }),
+    resetPassword: (resetToken, password) => request(`${base}/reset-password`, { method: 'POST', body: { token: resetToken, password } }),
     get: (path) => req(path),
     post: (path, data) => req(path, { method: 'POST', body: data }),
     put: (path, data) => req(path, { method: 'PUT', body: data }),
@@ -142,8 +148,8 @@ export function developerApi() {
       return res;
     },
     registries: () => req('/api/developer/registries'),
-    suggestedItems: () => req('/api/developer/suggested-items'),
-    saveSuggestedItems: (items) => req('/api/developer/suggested-items', { method: 'PUT', body: { items } }),
+    suggestedLists: () => req('/api/developer/suggested-lists'),
+    saveSuggestedLists: (lists, defaultId) => req('/api/developer/suggested-lists', { method: 'PUT', body: { lists, defaultId } }),
     registry: (slug) => req(`/api/developer/registries/${encodeURIComponent(slug)}`),
     removeRegistry: (slug) => req(`/api/developer/registries/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
     impersonate: (slug) => req(`/api/developer/registries/${encodeURIComponent(slug)}/impersonate`, { method: 'POST' }),

@@ -100,6 +100,16 @@ success page falls back to opening the owner’s mail app. Once it is set,
 wishes, RSVPs and gift/PayNow submissions notify the admin email saved in
 Settings or on the success page.
 
+For the ForwardEmail mailbox, use:
+
+```env
+SMTP_URL=smtps://noreply%40cherishwish.com:<mailbox-password>@smtp.forwardemail.net:465
+EMAIL_FROM=Cherish Wish <noreply@cherishwish.com>
+```
+
+The same admin email is used for password recovery. Guests who provide an
+email receive a copy of their wish/RSVP/gift confirmation.
+
 `DEVELOPER_PASSWORD` only needs to be set on the first boot; it is hashed into
 `server/data/store.json`. Change it later from `/developer` if needed.
 
