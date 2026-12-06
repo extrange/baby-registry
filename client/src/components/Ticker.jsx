@@ -23,7 +23,6 @@ export default function Ticker({ events }) {
   return (
     <div className="ticker" role="status" aria-live="polite">
       <div className="ticker-row">
-        <span className="ticker-flame" aria-hidden="true">✨</span>
         <p className={`ticker-text ${fading ? 'fading' : ''}`}>{events[idx % events.length].text}</p>
         <span className="ticker-dots" aria-hidden="true">
           {events.slice(0, 6).map((_, i) => (

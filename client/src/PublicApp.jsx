@@ -1,45 +1,96 @@
-import { useState, useEffect, useRef } from 'react';
-import { publicApi } from './api.js';
+import { useState, useEffect, useMemo } from 'react';
+import { tenantApi } from './api.js';
 import WishCard from './components/WishCard.jsx';
-import WishingTree from './components/WishingTree.jsx';
+import WishesSection from './components/WishesSection.jsx';
 import GiftModal from './components/GiftModal.jsx';
-import Snowfall from './components/Snowfall.jsx';
-import Ticker from './components/Ticker.jsx';
-import { isFull } from './lib/helpers.js';
+import ThankYouModal from './components/ThankYouModal.jsx';
+import PasswordGate from './components/PasswordGate.jsx';
+import {
+  countdownTo, eventTypeLabel, familyName, formatDate, formatDateTime, isFull
+} from './lib/helpers.js';
+import { DEFAULT_THEME_COLOR, applyThemeColor, clearThemeColor } from './lib/theme.js';
 
-const SNOW_KEY = 'baby-registry-snow';
-
-export default function PublicApp() {
+export default function PublicApp({ slug }) {
+  const api = useMemo(() => tenantApi(slug), [slug]);
   const [data, setData] = useState(null);
+  const [meta, setMeta] = useState(null);
   const [loadError, setLoadError] = useState(null);
-  const [giftItem, setGiftItem] = useState(null);
+  const [locked, setLocked] = useState(false);
+  const [gateError, setGateError] = useState('');
+  const [gateBusy, setGateBusy] = useState(false);
+  const [gift, setGift] = useState(null);
+  const [thankYou, setThankYou] = useState(null);
   const [toast, setToast] = useState(null);
-  const [snowOn, setSnowOn] = useState(true);
-  const snowLoaded = useRef(false);
 
   useEffect(() => {
-    publicApi.state()
-      .then(setData)
-      .catch((err) => setLoadError(err.message));
-  }, []);
+    let cancelled = false;
+    (async () => {
+      try {
+        const registryMeta = await api.meta();
+        if (cancelled) return;
+        setMeta(registryMeta);
+        if (registryMeta.locked && !api.hasAccess()) {
+          setLocked(true);
+          return;
+        }
+        const state = await api.state();
+        if (!cancelled) {
+          setData(state);
+          setLocked(false);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        if (err.status === 401) {
+          api.clearAccess();
+          setLocked(true);
+        } else setLoadError(err.message);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [api]);
 
-  // Snow toggle: user preference (localStorage) wins; otherwise follow server default.
-  useEffect(() => {
-    if (!data || snowLoaded.current) return;
-    snowLoaded.current = true;
-    let stored = null;
-    try { stored = localStorage.getItem(SNOW_KEY); } catch { /* ignore */ }
-    if (stored === '1' || stored === '0') setSnowOn(stored === '1');
-    else setSnowOn(!!data.config.snowfallDefault);
-  }, [data]);
-
-  const toggleSnow = () => {
-    setSnowOn((prev) => {
-      const next = !prev;
-      try { localStorage.setItem(SNOW_KEY, next ? '1' : '0'); } catch { /* ignore */ }
-      return next;
-    });
+  const unlock = async (password) => {
+    setGateBusy(true);
+    setGateError('');
+    api.clearAccess();
+    try {
+      await api.unlock(password);
+      const state = await api.state();
+      setData(state);
+      setLocked(false);
+    } catch (err) {
+      setGateError(err.message || 'That password didn’t work — please try again.');
+    } finally {
+      setGateBusy(false);
+    }
   };
+
+  const handleAuthError = (err) => {
+    if (err.status === 401) {
+      api.clearAccess();
+      setData(null);
+      setLocked(true);
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    if (data) {
+      const family = familyName(data.config);
+      document.title = family === 'Our'
+        ? 'Our Cherished One · Cherish Wish'
+        : `${family}’s Baby · Cherish Wish`;
+    } else if (meta) {
+      document.title = `${meta.title} · Cherish Wish`;
+    }
+  }, [data, meta]);
+
+  const activeThemeColor = data?.config?.themeColor || meta?.themeColor || DEFAULT_THEME_COLOR;
+  useEffect(() => {
+    applyThemeColor(document.documentElement, activeThemeColor);
+    return () => clearThemeColor(document.documentElement);
+  }, [activeThemeColor]);
 
   const showToast = (text, ms = 4500) => {
     setToast(text);
@@ -47,20 +98,43 @@ export default function PublicApp() {
   };
 
   const submitGift = async (payload) => {
-    await publicApi.claim(payload);
-    setData(await publicApi.state());
-    const isCash = payload.path === 'B';
-    showToast(isCash
-      ? '💝 Thank you! Your contribution is in the queue for verification.'
-      : '🎁 Thank you — that gift is claimed and can’t wait to be unboxed!');
+    try {
+      const itemTitle = gift?.item?.title || '';
+      await api.claim(payload);
+      setData(await api.state());
+      setThankYou({ type: payload.path === 'B' ? 'paynow' : 'gift', itemTitle });
+    } catch (err) {
+      if (!handleAuthError(err)) throw err;
+    }
   };
+
+  const submitWish = async (payload) => {
+    try {
+      await api.wish(payload);
+      if (payload.rsvp) {
+        await api.rsvp({
+          name: payload.name,
+          attending: payload.rsvp.attending,
+          pax: payload.rsvp.pax,
+          note: payload.message.slice(0, 300)
+        });
+      }
+      api.state().then(setData).catch(() => { /* keep the success state */ });
+    } catch (err) {
+      if (!handleAuthError(err)) throw err;
+    }
+  };
+
+  if (locked) {
+    return <PasswordGate meta={meta} onUnlock={unlock} busy={gateBusy} error={gateError} />;
+  }
 
   if (loadError) {
     return (
       <main style={{ textAlign: 'center', padding: '120px 20px' }}>
         <p style={{ fontFamily: 'var(--font-display)', fontSize: '1.4rem', color: 'var(--forest)' }}>Something went wrong while loading…</p>
         <p className="card-note">{loadError}</p>
-        <button className="btn-gift" onClick={() => window.location.reload()}>Try Again 🔄</button>
+        <p><a href="/" style={{ color: 'var(--gold-deep)', fontWeight: 700 }}>Create your own registry →</a></p>
       </main>
     );
   }
@@ -68,109 +142,151 @@ export default function PublicApp() {
   if (!data) {
     return (
       <main style={{ textAlign: 'center', padding: '160px 20px' }}>
-        <p style={{ fontSize: '3rem' }} aria-hidden="true">🍼</p>
-        <p className="card-note">Loading the wishlist…</p>
+        <p className="card-note">Loading the collection of wishes…</p>
       </main>
     );
   }
 
-  const { config, progress, items, wishTree, events } = data;
-  const wildcards = items.filter((i) => i.wildcard);
-  const rest = items.filter((i) => !i.wildcard);
-  const available = rest.filter((i) => !isFull(i));
-  const claimed = rest.filter((i) => isFull(i));
+  const { config, progress, items, wishes, predictions } = data;
+  const giftItems = items.filter((i) => !i.wildcard);
+  const claimed = giftItems.filter((i) => isFull(i));
+  const registryItems = [...items].sort((a, b) => {
+    if (a.wildcard) return -1;
+    if (b.wildcard) return 1;
+    const aFull = isFull(a);
+    const bFull = isFull(b);
+    if (aFull !== bFull) return aFull ? 1 : -1;
+    return (Number(a.priceSGD) || 0) - (Number(b.priceSGD) || 0);
+  });
+  const family = familyName(config);
+  const babyTitle = family === 'Our' ? 'Our Cherished One' : `${family}’s Baby`;
+  const eventLabel = config.eventTypeLabel || eventTypeLabel(config.eventType);
+  const dueCountdown = config.mode === 'expecting' && config.dueDate ? countdownTo(config.dueDate) : null;
+  const heroDateText = config.mode === 'born'
+    ? (config.birthDate ? `Born on ${formatDate(config.birthDate)}` : 'Born on')
+    : config.dueDate
+      ? `Due ${formatDate(config.dueDate)}${dueCountdown && !dueCountdown.past ? ` · ${dueCountdown.days} days to go` : ''}`
+      : 'A Collection of Cherished Wishes';
+  const titleForBaby = config.babyName ? `A Gift for ${config.babyName}` : 'Contribute a Gift';
+
+  const openGift = (item, path) => setGift({ item, path });
 
   return (
     <>
-      <Snowfall enabled={snowOn} />
+      <div className="top-strip">
+        <span>A registry made of wishes. Public or private. Ready in minutes.</span>
+        <a href="/">Create yours</a>
+      </div>
 
       <header className="site-header">
         <div className="header-inner">
           <a href="/" className="brand" style={{ textDecoration: 'none', color: 'inherit' }}>
-            <span className="tree-emoji" aria-hidden="true">👶</span>
-            Santa’s Little Helper
+            <img className="brand-mark brand-mark-logo" src="/cherish-wish-logo.svg?v=wings2" alt="" aria-hidden="true" />
+            Cherish Wish
           </a>
+          {meta?.locked && <span className="private-chip">Private</span>}
           <span className="header-spacer" />
-          <button type="button" className={`snow-toggle ${snowOn ? 'on' : ''}`} onClick={toggleSnow} aria-pressed={snowOn}>
-            <span className="dot" aria-hidden="true" /> Snowfall {snowOn ? 'ON ❄️' : 'OFF'}
-          </button>
+          <nav className="landing-nav">
+            <a href="/">Create</a>
+          </nav>
         </div>
       </header>
-
-      <Ticker events={events} />
 
       {/* ---------- Hero ---------- */}
       <section className="hero">
         <div className="wrap">
-          <p className="hero-kicker">A Baby Shower &amp; Gender Reveal 🧸</p>
-          <h1>{config.eventName}</h1>
-          <p className="hero-sub">{config.subline}</p>
+          <p className="hero-kicker">
+            {config.eventEnabled
+              ? eventLabel
+              : config.mode === 'born' ? 'Welcome to the world, little one' : 'A little one is on the way'}
+          </p>
+          <h1 className="hero-title">{babyTitle}</h1>
+          <p className="hero-title-sub hero-date-line">{heroDateText}</p>
 
-          <div className="event-card">
-            <span>📍 {config.location || 'Location to be announced'}</span>
-          </div>
-
-          <p className="gentle-note">“Your presence is the greatest present — gifts are completely optional!”</p>
+          {config.eventEnabled && (
+            <p className="hero-event-line">
+              {eventLabel}
+              {config.eventDate ? ` · ${formatDateTime(config.eventDate)}` : ' · Date to be confirmed'}
+              {config.eventLocation ? ` · ${config.eventLocation}` : ''}
+            </p>
+          )}
         </div>
       </section>
 
-      {/* ---------- Gender Reveal Tree (results display — fed by gift-time guesses) ---------- */}
-      <WishingTree entries={wishTree.wishes} votes={wishTree.votes} />
+      <WishesSection
+        config={config}
+        wishes={wishes}
+        votes={predictions.gender}
+        onSubmitted={submitWish}
+      />
 
-      {/* ---------- Overall progress (percent only — no prices shown) ---------- */}
-      <section className="progress-section" aria-label="Registry progress">
+      <section className="wishlist-section" id="gifts">
         <div className="wrap">
-          <h2 className="progress-headline">🧸 {progress.percent}% of the little one’s wishes are on their way! 💛</h2>
-          <div className="candy-track">
-            <div className="candy-fill" style={{ width: `${Math.min(100, progress.percent)}%` }} />
-          </div>
-          <p className="progress-sub">{claimed.length} gift{claimed.length === 1 ? '' : 's'} have found little hands 🏡</p>
-        </div>
-      </section>
-
-      {/* ---------- Wishlist ---------- */}
-      <section className="wishlist-section">
-        <div className="wrap">
-          <h2 className="grid-headline">🧸 Baby’s Wishlist</h2>
-
-          <div id="wishlist-grid" className="grid">
-            {wildcards.map((item) => (
-              <WishCard key={item.id} item={item} claimed={false} onGift={setGiftItem} />
-            ))}
-            {available.length ? available.map((item) => (
-              <WishCard key={item.id} item={item} claimed={false} onGift={setGiftItem} />
-            )) : (wildcards.length === 0 && !rest.length && (
-              <p className="empty-note">Everything is all wrapped up — thank you so much! 💛</p>
-            ))}
-          </div>
-
-          {claimed.length > 0 && (
-            <div className="sleigh-full-section">
-              <h2 className="sleigh-full-headline">🎁 All Wrapped Up! Thank you all! 💛</h2>
-              <p className="card-note" style={{ margin: '0 0 14px' }}>These gifts have found little hands.</p>
-              <div className="grid">
-                {claimed.map((item) => (
-                  <WishCard key={item.id} item={item} claimed onGift={() => showToast('This one is already claimed! 🎉')} />
-                ))}
-              </div>
+          <div className="section-heading-row">
+            <div>
+              <h2 className="grid-headline">{titleForBaby}</h2>
+              <p className="section-sub">
+                Your blessings and well wishes are more than enough. However, gifts are always welcome and we are truly grateful.
+              </p>
             </div>
+          </div>
+
+          {giftItems.length > 0 && (
+            <div className="progress-section" aria-label="Registry progress">
+              <h3 className="progress-headline">{progress.percent}% of the little one’s wishes are on their way.</h3>
+              <div className="candy-track">
+                <div className="candy-fill" style={{ width: `${Math.min(100, progress.percent)}%` }} />
+              </div>
+              <p className="progress-sub">{claimed.length} gift{claimed.length === 1 ? '' : 's'} have found little hands.</p>
+            </div>
+          )}
+
+          {registryItems.length > 0 ? (
+            <div id="wishlist-grid" className="grid">
+              {registryItems.map((item) => (
+                <WishCard
+                  key={item.id}
+                  item={item}
+                  onGift={(giftItem) => {
+                    if (isFull(giftItem)) return showToast('This one has already been gifted.');
+                    openGift(giftItem, 'A');
+                  }}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="empty-note">Everything is all wrapped up. Thank you so much.</p>
           )}
         </div>
       </section>
 
       <footer className="site-footer">
         <div className="wrap">
-          {config.contact && (
-            <p style={{ margin: '0 0 6px' }}>Questions? Reach out to us at{' '}
-              <a href={`mailto:${config.contact}`} style={{ color: 'var(--gold-deep)', fontWeight: 700 }}>{config.contact}</a>
-            </p>
-          )}
-          <p>Made with <span className="heart" aria-hidden="true">❤️</span> for the little one on the way 💛</p>
-          <p><a href="/admin" className="admin-link">Registry Admin 🔒</a></p>
+          <p>
+            Created for {family === 'Our' ? 'our' : `${family}’s`} little one.
+            <span aria-hidden="true"> · </span>
+            <a href={`/r/${encodeURIComponent(slug)}/admin`}>Admin</a>
+          </p>
         </div>
       </footer>
 
-      {giftItem && <GiftModal item={giftItem} config={config} onClose={() => setGiftItem(null)} onSubmitted={submitGift} />}
+      {gift && (
+        <GiftModal
+          item={gift.item}
+          config={config}
+          initialPath={gift.path}
+          onClose={() => setGift(null)}
+          onSubmitted={submitGift}
+        />
+      )}
+
+      {thankYou && (
+        <ThankYouModal
+          type={thankYou.type}
+          itemTitle={thankYou.itemTitle}
+          onClose={() => setThankYou(null)}
+        />
+      )}
 
       {toast && <div className="toast" role="status">{toast}</div>}
     </>

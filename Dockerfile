@@ -5,6 +5,7 @@ WORKDIR /app/client
 COPY client/package.json client/package-lock.json ./
 RUN npm ci
 COPY client/vite.config.mjs client/index.html ./
+COPY client/public ./public
 COPY client/src ./src
 RUN npm run build
 

@@ -1,10 +1,12 @@
 name: Deploy frontend (GitHub Pages)
 
 # Builds the Vite SPA and publishes client/dist to GitHub Pages.
-# The site is served at https://chanelandnicholas.com via a root-domain custom
+# The site is served at https://cherishwish.com via a root-domain custom
 # domain configured in repo Settings → Pages. DNS records used:
-#   chanelandnicholas.com       A/AAAA → GitHub Pages IPs (185.199.x.x)
-#   www.chanelandnicholas.com   CNAME  → <repo-owner>.github.io
+#   cherishwish.com       A/AAAA → GitHub Pages IPs (185.199.x.x)
+#   www.cherishwish.com   CNAME  → extrange.github.io
+#
+# The API is hosted separately, normally at https://main.nicholaslyz.com.
 
 on:
   push:
@@ -37,12 +39,12 @@ jobs:
         run: npm --prefix client ci
 
       - name: Build SPA
-        # VITE_API_BASE is an optional repo variable: leave it empty to keep
-        # same-origin /api calls (single-container deployments), or set it to
-        # the API's public origin when the frontend and backend are split.
+        # VITE_API_BASE can be overridden with a repo variable. The default
+        # points at the separately hosted backend.
         run: npm --prefix client run build
         env:
-          VITE_API_BASE: ${{ vars.VITE_API_BASE }}
+          VITE_API_BASE: ${{ vars.VITE_API_BASE || 'https://main.nicholaslyz.com' }}
+          VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH }}
 
       - uses: actions/upload-pages-artifact@v3
         with:

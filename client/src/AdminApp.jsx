@@ -1,43 +1,82 @@
-import { useState, useEffect } from 'react';
-import { get, post, put, patch, del, getToken, setToken, clearToken } from './api.js';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { assetUrl, tenantAdminApi } from './api.js';
+import { formatDate, formatSGD } from './lib/helpers.js';
+import { DEFAULT_THEME_COLOR, applyThemeColor, clearThemeColor } from './lib/theme.js';
+import ThemePicker from './components/ThemePicker.jsx';
+import WishCard from './components/WishCard.jsx';
+import RegistryPreview from './components/RegistryPreview.jsx';
+import BackdropPicker from './components/BackdropPicker.jsx';
+import { buildShareMessage } from './lib/share.js';
+import { backdropForModeChange, defaultBackdropForMode } from './lib/backdrops.js';
 
 const TABS = [
-  { key: 'items', label: '🎁 Wishlist Items' },
-  { key: 'claims', label: '💰 Contributions & PayNow' },
-  { key: 'event', label: '⚙️ Event Settings' }
+  { key: 'registry', label: 'Settings' },
+  { key: 'items', label: 'Registry & Contributions' },
+  { key: 'wishes', label: 'Wishes Collected' },
+  { key: 'rsvps', label: 'RSVPs Collected' }
 ];
 
-const CATEGORIES = [
-  { value: 'sleigh', label: 'Big-Ticket Gifts' },
-  { value: 'stocking-stuffers', label: 'Stocking Stuffers' },
-  { value: 'cozy-wear', label: 'Cozy Wear' },
-  { value: 'playtime', label: 'Playtime & Gear' }
+const EVENT_TYPE_OPTIONS = [
+  { value: 'baby-shower', label: 'Baby Shower' },
+  { value: 'first-month', label: 'Baby’s 1st Month' },
+  { value: 'hundred-days', label: 'Baby 100 Days' },
+  { value: 'other', label: 'Other Celebration' }
 ];
 
-export default function AdminApp() {
-  const [token, setTokenState] = useState(getToken());
+export default function AdminApp({ slug }) {
+  const api = useMemo(() => tenantAdminApi(slug), [slug]);
+  const [token, setTokenState] = useState(() => api.getToken());
   const [loginPw, setLoginPw] = useState('');
   const [loginError, setLoginError] = useState('');
-  const [tab, setTab] = useState('items');
-  const [state, setState] = useState(null); // { items, claims, config }
+  const [tab, setTab] = useState('registry');
+  const [state, setState] = useState(null);
+  const [shareDraft, setShareDraft] = useState(null);
   const [busy, setBusy] = useState(false);
-
-  const loadAll = async () => {
-    const [items, claims, config] = await Promise.all([
-      get('/api/admin/items'), get('/api/admin/claims'), get('/api/admin/config')
-    ]);
-    setState({ items: items.items || [], claims: claims.claims || [], config });
-  };
+  const rsvpsAvailable = !!(state?.config?.eventEnabled && state?.config?.rsvpEnabled);
 
   useEffect(() => {
-    if (token) loadAll().catch((err) => setLoginError(err.message));
-  }, [token]);
+    document.title = `Cherish Wish Admin · ${slug}`;
+  }, [slug]);
+
+  const adminThemeColor = state?.config?.themeColor || DEFAULT_THEME_COLOR;
+  useEffect(() => {
+    applyThemeColor(document.documentElement, adminThemeColor);
+    return () => clearThemeColor(document.documentElement);
+  }, [adminThemeColor]);
+
+  const loadAll = useCallback(async () => {
+    const [items, claims, config, wishes, rsvps] = await Promise.all([
+      api.get('/items'),
+      api.get('/claims'),
+      api.get('/config'),
+      api.get('/wishes'),
+      api.get('/rsvps')
+    ]);
+    setState({
+      items: items.items || [],
+      claims: claims.claims || [],
+      config,
+      wishes: wishes.wishes || [],
+      rsvps: rsvps.rsvps || [],
+      rsvpSummary: rsvps.summary || { yes: 0, no: 0, pax: 0, total: 0 }
+    });
+  }, [api]);
+
+  useEffect(() => {
+    if (token) loadAll().catch((err) => {
+      if (err.status === 401) {
+        api.clearToken();
+        setTokenState(null);
+      }
+      setLoginError(err.message);
+    });
+  }, [token, loadAll, api]);
 
   const login = async () => {
     setBusy(true);
+    setLoginError('');
     try {
-      const res = await post('/api/admin/login', { password: loginPw });
-      setToken(res.token);
+      const res = await api.login(loginPw);
       setTokenState(res.token);
     } catch (err) {
       setLoginError(err.message);
@@ -46,92 +85,620 @@ export default function AdminApp() {
     }
   };
 
-  const logout = () => { clearToken(); setTokenState(null); setState(null); };
-
   if (!token || !state) {
     return (
-      <main className="admin-login-wrap">
-        <form className="admin-login-card" onSubmit={(e) => { e.preventDefault(); login(); }}>
-          <h1>🧸 Registry Admin</h1>
-          <p>Password-protected admin area. Wishlist items, contributions & event settings live here.</p>
+      <main className="admin-login-wrap"><form className="admin-login-card" onSubmit={(e) => { e.preventDefault(); login(); }}>
+          <h1>Cherish Wish Admin</h1>
+          <p>Sign in to manage <strong>{slug}</strong>: wishes, registry, RSVPs and contributions.</p>
           {token ? (
-            <p className="admin-error">Your session expired — please sign in again.</p>
+            <p className="admin-error">Your session expired. Please sign in again.</p>
           ) : null}
-          <input type="password" className="input" placeholder="Enter password" value={loginPw}
+          <input type="password" className="input" placeholder="Registry admin password" value={loginPw}
             onChange={(e) => setLoginPw(e.target.value)} autoFocus required />
-          {loginError && <div className="admin-error">⚠️ {loginError}</div>}
-          <button type="submit" className="btn-primary" style={{ marginTop: 14 }} disabled={busy}>
-            {busy ? 'Checking…' : 'Sign In 🔒'}
+          {loginError && <div className="admin-error">{loginError}</div>}
+          <button type="submit" className="btn-primary" style={{ marginTop: 14 }} disabled={busy}>{busy ? 'Checking…' : 'Sign In'}
           </button>
-          <div className="admin-hint">Default password: <code>admin123</code> — change it right after logging in!</div>
+          <div className="admin-hint">Public page: <a href={`/r/${encodeURIComponent(slug)}`}>/r/{slug}</a>
+          </div>
         </form>
       </main>
     );
   }
 
   return (
-    <div className="admin-body">
-      <header className="admin-bar">
-        <span className="brand">🧸 Registry Admin</span>
-        <span className="header-spacer" />
-        <button type="button" onClick={logout}>Log out 🚪</button>
+    <div className="admin-body"><header className="admin-bar"><span className="brand"><img className="brand-mark brand-mark-logo" src="/cherish-wish-logo.svg?v=wings2" alt="" aria-hidden="true" />Cherish Wish Admin</span>
+        <span className="admin-slug">/r/{slug}</span>
+        <span className="header-spacer" /><a className="admin-top-link admin-top-link-primary" href={`/r/${encodeURIComponent(slug)}`}>Go to Registry</a>
       </header>
 
       <div className="wrap" style={{ paddingTop: 20 }}>
+        <ShareBanner config={tab === 'registry' && shareDraft ? shareDraft : state.config} slug={slug} />
         <nav className="admin-tabs" role="tablist">
-          {TABS.map((t) => (
-            <button key={t.key} type="button" role="tab" aria-selected={tab === t.key}
-              className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>
-              {t.label}
-            </button>
-          ))}
+          {TABS.map((t) => {
+            const disabled = t.key === 'rsvps' && !rsvpsAvailable;
+            return (
+              <button key={t.key} type="button" role="tab" aria-selected={tab === t.key}
+                disabled={disabled}
+                className={`admin-tab ${tab === t.key ? 'active' : ''}`} onClick={() => !disabled && setTab(t.key)}>
+                {t.label}
+              </button>
+            );
+          })}
         </nav>
 
         <main style={{ paddingBottom: 40 }}>
-          {tab === 'items' && <ItemsPanel state={state} refresh={loadAll} />}
-          {tab === 'claims' && <ClaimsPanel state={state} refresh={loadAll} />}
-          {tab === 'event' && <EventPanel config={state.config} refresh={loadAll} />}
+          {tab === 'registry' && (
+            <SettingsPanel config={state.config} wishes={state.wishes} refresh={loadAll} api={api} slug={slug}
+              onDraftChange={setShareDraft} />
+          )}
+          {tab === 'wishes' && <WishesPanel config={state.config} wishes={state.wishes} refresh={loadAll} api={api} />}
+          {tab === 'items' && (
+            <ItemsPanel state={state} refresh={loadAll} api={api} />
+          )}
+          {tab === 'rsvps' && rsvpsAvailable && <EventPanel rsvps={state.rsvps} summary={state.rsvpSummary} refresh={loadAll} api={api} />}
         </main>
       </div>
     </div>
   );
 }
 
-/* ---------------- Item Manager (CRUD + reorder) ---------------- */
+/* ---------------- Settings ---------------- */
 
-function ItemsPanel({ state, refresh }) {
-  const { items } = state;
-  const [editing, setEditing] = useState(null); // item being edited, or {} for a new one
-  const form = editing || {};
+function settingsForm(config) {
+  return {
+    motherName: config.motherName || '',
+    fatherName: config.fatherName || '',
+    babyName: config.babyName || '',
+    mode: config.mode || 'expecting',
+    dueDate: toDateInput(config.dueDate),
+    birthDate: toDateInput(config.birthDate),
+    eventEnabled: !!config.eventEnabled,
+    eventType: config.eventType || 'baby-shower',
+    eventDate: toLocalInput(config.eventDate),
+    eventLocation: config.eventLocation || '',
+    rsvpEnabled: config.rsvpEnabled !== false,
+    genderPredictionsEnabled: !!config.genderPredictionsEnabled,
+    birthdayPredictionsEnabled: !!config.birthdayPredictionsEnabled,
+    themeColor: config.themeColor || DEFAULT_THEME_COLOR,
+    wishBackdrop: config.wishBackdrop || defaultBackdropForMode(config.mode || 'expecting')
+  };
+}
+
+function SettingsPanel({ config, wishes, refresh, api, slug, onDraftChange }) {
+  const [form, setForm] = useState(() => settingsForm(config));
+  const [privateRegistry, setPrivateRegistry] = useState(!!config.accessPasswordSet);
+  const [guestPw, setGuestPw] = useState('');
+  const [adminPw, setAdminPw] = useState('');
+  const [adminPw2, setAdminPw2] = useState('');
+  const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
-  const setField = (key, value) => setEditing((e) => ({ ...e, [key]: value }));
+  useEffect(() => {
+    setForm(settingsForm(config));
+    setPrivateRegistry(!!config.accessPasswordSet);
+  }, [config]);
 
-  const saveItem = async () => {
-    if (!form.title?.trim()) return setErr('Title is required.');
-    setBusyLocal(true);
+  useEffect(() => {
+    if (!onDraftChange) return;
+    onDraftChange({
+      ...config,
+      motherName: form.motherName,
+      fatherName: form.fatherName,
+      babyName: form.babyName,
+      mode: form.mode,
+      dueDate: form.mode === 'expecting' ? form.dueDate : '',
+      birthDate: form.mode === 'born' ? form.birthDate : '',
+      eventEnabled: !!form.eventEnabled,
+      eventType: form.eventType,
+      eventDate: form.eventEnabled ? fromLocalInput(form.eventDate) : '',
+      eventLocation: form.eventLocation.trim()
+    });
+  }, [form, config, onDraftChange]);
+
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const setMode = (mode) => setForm((current) => ({
+    ...current,
+    mode,
+    wishBackdrop: backdropForModeChange(current.wishBackdrop, current.mode, mode),
+    ...(mode === 'born' ? { genderPredictionsEnabled: false, birthdayPredictionsEnabled: false } : {})
+  }));
+
+  const save = async () => {
+    setErr('');
+    setMsg('');
+    if (!form.motherName.trim() && !form.fatherName.trim()) {
+      return setErr('Add at least one parent name.');
+    }
+    if (form.mode === 'expecting' && !form.dueDate) {
+      return setErr('Add an estimated due date.');
+    }
+    if (form.mode === 'born' && !form.birthDate) {
+      return setErr('Add the baby’s birthday.');
+    }
+    if (form.eventEnabled && !form.eventDate) {
+      return setErr('Add a date for the celebration, or turn the event off.');
+    }
+    if (privateRegistry) {
+      if (!config.accessPasswordSet && guestPw.length < 4) {
+        return setErr('Add a guest password of at least 4 characters.');
+      }
+      if (config.accessPasswordSet && guestPw && guestPw.length < 4) {
+        return setErr('The new guest password must be at least 4 characters.');
+      }
+    }
+
+    setBusy(true);
     try {
       const payload = {
-        title: form.title.trim(), category: form.category || 'stocking-stuffers',
-        image: form.image || null, priceSGD: Number(form.priceSGD) || 0, needed: Math.max(1, Number(form.needed) || 1),
-        note: (form.note || '').trim(), link: (form.link || '').trim() || null, wildcard: !!form.wildcard
+        motherName: form.motherName.trim(),
+        fatherName: form.fatherName.trim(),
+        babyName: form.babyName.trim(),
+        mode: form.mode,
+        dueDate: form.mode === 'expecting' ? form.dueDate : '',
+        birthDate: form.mode === 'born' ? form.birthDate : '',
+        eventEnabled: !!form.eventEnabled,
+        eventType: form.eventType,
+        eventDate: form.eventEnabled ? fromLocalInput(form.eventDate) : '',
+        eventLocation: form.eventLocation.trim(),
+        rsvpEnabled: !!form.rsvpEnabled,
+        genderPredictionsEnabled: form.mode === 'expecting' && !!form.genderPredictionsEnabled,
+        birthdayPredictionsEnabled: form.mode === 'expecting' && !!form.birthdayPredictionsEnabled,
+        themeColor: form.themeColor,
+        wishBackdrop: form.wishBackdrop.trim()
       };
-      if (editing?.id) await put(`/api/admin/items/${editing.id}`, payload);
-      else { delete payload.id; await post('/api/admin/items', payload); }
-      setEditing(null);
-      refresh();
-    } catch (e2) { setErr(e2.message); } finally { setBusyLocal(false); }
+      if (privateRegistry && guestPw) payload.accessPassword = guestPw;
+      if (!privateRegistry && config.accessPasswordSet) payload.accessPassword = '';
+
+      await api.put('/config', payload);
+      await refresh();
+      setGuestPw('');
+      setMsg('Settings saved.');
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const [busyLocal, setBusyLocal] = useState(false);
+  const changeAdminPassword = async () => {
+    setErr('');
+    setMsg('');
+    if (adminPw.length < 6) return setErr('The new admin password must be at least 6 characters.');
+    if (adminPw !== adminPw2) return setErr('The admin passwords don’t match.');
+    try {
+      await api.put('/config', { adminPassword: adminPw });
+      api.clearToken();
+      window.location.reload();
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
 
-  const moveItem = async (index, delta) => {
-    const ids = items.map((i) => i.id);
-    const target = index + delta;
-    if (target < 0 || target >= ids.length) return;
-    [ids[index], ids[target]] = [ids[target], ids[index]];
-    await post('/api/admin/items/reorder', { ids });
-    refresh();
+  const uploadBackdrop = async (file) => {
+    if (!file) return;
+    setErr('');
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const res = await api.post('/upload', { name: file.name, data: dataUrl });
+      set('wishBackdrop', res.url);
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+
+  const copyUrl = async (url) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch { /* clipboard unavailable */ }
+  };
+
+  const exportCsv = async () => {
+    setErr('');
+    setMsg('');
+    try {
+      const blob = await api.downloadExport();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}-export.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setMsg('Export downloaded.');
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+
+  const previewForm = {
+    ...form,
+    privateRegistry
+  };
+
+  return (
+    <section className="admin-settings-shell">
+      <div className="admin-url-stack">
+        <div className="public-url-row">
+          <span>Public URL</span>
+          <code>{window.location.origin}/r/{slug}</code>
+          <a href={`/r/${encodeURIComponent(slug)}`}>Open</a>
+          <button type="button" className="btn-mini" onClick={() => copyUrl(`${window.location.origin}/r/${slug}`)}>
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+        <div className="public-url-row">
+          <span>Admin URL</span>
+          <code>{window.location.origin}/r/{slug}/admin</code>
+          <a href={`/r/${encodeURIComponent(slug)}/admin`}>Open</a>
+        </div>
+      </div>
+
+      {err && <div className="admin-error">{err}</div>}
+      {msg && <p className="admin-success" style={{ margin: '0 0 14px' }}>{msg}</p>}
+
+      <div className="create-layout admin-settings-layout">
+        <form className="create-card admin-settings-card" onSubmit={(e) => { e.preventDefault(); save(); }}>
+          <section className="create-section">
+            <h2>1. The family</h2>
+            <div className="form-grid">
+              <div><label className="field-label" htmlFor="s-mother">Mother’s name</label><input id="s-mother" className="input" value={form.motherName} onChange={(e) => set('motherName', e.target.value)} placeholder="e.g. Aurora" /></div>
+              <div><label className="field-label" htmlFor="s-father">Father’s name</label><input id="s-father" className="input" value={form.fatherName} onChange={(e) => set('fatherName', e.target.value)} placeholder="e.g. Elias" /></div>
+              <div><label className="field-label" htmlFor="s-baby">Baby’s name (optional)</label><input id="s-baby" className="input" value={form.babyName} onChange={(e) => set('babyName', e.target.value)} placeholder="Used in the baby registry heading" /></div>
+            </div>
+          </section>
+
+          <section className="create-section">
+            <h2>2. Where are you in the story?</h2>
+            <div className="radio-row">
+              <button type="button" className={`radio-card ${form.mode === 'expecting' ? 'active' : ''}`}
+                aria-pressed={form.mode === 'expecting'} onClick={() => setMode('expecting')}>
+                Baby shower · expecting
+              </button>
+              <button type="button" className={`radio-card ${form.mode === 'born' ? 'active' : ''}`}
+                aria-pressed={form.mode === 'born'} onClick={() => setMode('born')}>
+                Baby just born
+              </button>
+            </div>
+
+            {form.mode === 'expecting' ? (
+              <div className="form-grid" style={{ marginTop: 12 }}>
+                <div>
+                  <label className="field-label" htmlFor="s-due">Estimated due date</label>
+                  <input id="s-due" type="date" className="input" value={form.dueDate} onChange={(e) => set('dueDate', e.target.value)} />
+                </div>
+              </div>
+            ) : (
+              <div className="form-grid" style={{ marginTop: 12 }}>
+                <div>
+                  <label className="field-label" htmlFor="s-birth">Baby’s birthday</label>
+                  <input id="s-birth" type="date" className="input" value={form.birthDate} onChange={(e) => set('birthDate', e.target.value)} />
+                </div>
+              </div>
+            )}
+
+            <label className="check-row" style={{ marginTop: 14 }}>
+              <input type="checkbox" checked={form.eventEnabled} onChange={(e) => set('eventEnabled', e.target.checked)} />
+              <span>We’re having a celebration</span>
+            </label>
+            {form.eventEnabled && (
+              <>
+                <div className="form-grid" style={{ marginTop: 8 }}>
+                  <div>
+                    <label className="field-label" htmlFor="s-event-type">Event type</label>
+                    <select id="s-event-type" className="select" value={form.eventType} onChange={(e) => set('eventType', e.target.value)}>
+                      {EVENT_TYPE_OPTIONS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="s-event-date">Date &amp; time (SGT)</label>
+                    <input id="s-event-date" type="datetime-local" className="input" value={form.eventDate} onChange={(e) => set('eventDate', e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="s-event-location">Location</label>
+                    <input id="s-event-location" className="input" value={form.eventLocation} onChange={(e) => set('eventLocation', e.target.value)} placeholder="e.g. Our home" />
+                  </div>
+                </div>
+                <label className="check-row" style={{ marginTop: 8 }}>
+                  <input type="checkbox" checked={form.rsvpEnabled} onChange={(e) => set('rsvpEnabled', e.target.checked)} />
+                  <span>Collect RSVPs on the registry page</span>
+                </label>
+              </>
+            )}
+
+            {form.mode === 'expecting' && (
+              <>
+                <label className="check-row">
+                  <input type="checkbox" checked={form.genderPredictionsEnabled} onChange={(e) => set('genderPredictionsEnabled', e.target.checked)} />
+                  <span>Let guests pick Team Boy or Team Girl</span>
+                </label>
+                <label className="check-row">
+                  <input type="checkbox" checked={form.birthdayPredictionsEnabled} onChange={(e) => set('birthdayPredictionsEnabled', e.target.checked)} />
+                  <span>Let guests guess the baby’s birthday</span>
+                </label>
+              </>
+            )}
+          </section>
+
+          <section className="create-section">
+            <h2>3. Privacy &amp; access</h2>
+            <label className="check-row">
+              <input type="checkbox" checked={privateRegistry} onChange={(e) => setPrivateRegistry(e.target.checked)} />
+              <span>Make this registry private</span>
+            </label>
+            {privateRegistry && (
+              <div className="form-grid" style={{ marginTop: 10 }}>
+                <div>
+                  <label className="field-label" htmlFor="s-guest-pw">Guest password</label>
+                  <input id="s-guest-pw" type="password" className="input" value={guestPw} onChange={(e) => setGuestPw(e.target.value)}
+                    placeholder={config.accessPasswordSet ? 'Leave blank to keep the current password' : 'At least 4 characters'} />
+                  {config.accessPasswordSet && <p className="field-hint">A guest password is already set.</p>}
+                </div>
+              </div>
+            )}
+
+            <div className="form-grid" style={{ marginTop: 12 }}>
+              <div>
+                <label className="field-label" htmlFor="s-admin-pw">New admin password (optional)</label>
+                <input id="s-admin-pw" type="password" className="input" value={adminPw} onChange={(e) => setAdminPw(e.target.value)} placeholder="At least 6 characters" />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="s-admin-pw2">Confirm new admin password</label>
+                <input id="s-admin-pw2" type="password" className="input" value={adminPw2} onChange={(e) => setAdminPw2(e.target.value)} />
+              </div>
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <button type="button" className="btn-ghost" style={{ padding: '7px 13px', fontSize: '0.82rem' }} onClick={changeAdminPassword}>Change admin password</button>
+            </div>
+          </section>
+
+          <section className="create-section">
+            <h2>4. Design</h2>
+            <div className="design-fields">
+              <div>
+                <span className="field-label">Colour theme</span>
+                <ThemePicker value={form.themeColor} onChange={(value) => set('themeColor', value)} showSwatches={false} showHint={false} />
+              </div>
+              <div>
+                <label className="field-label">Photo backdrop (Optional)</label>
+                <BackdropPicker
+                  id="s-backdrop"
+                  value={form.wishBackdrop}
+                  onChange={(value) => set('wishBackdrop', value)}
+                  onFile={uploadBackdrop}
+                />
+              </div>
+            </div>
+          </section>
+
+          <div className="admin-settings-actions">
+            <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</button>
+            <button type="button" className="btn-mini" style={{ background: 'var(--gold-deep)' }} onClick={exportCsv}>Export CSV</button>
+          </div>
+        </form>
+
+        <aside className="preview-column">
+          <div className="preview-title-row">
+            <span>Live preview</span>
+          </div>
+          <RegistryPreview
+            form={previewForm}
+            wishes={wishes.length ? wishes : undefined}
+            slug={slug}
+          />
+        </aside>
+      </div>
+    </section>
+  );
+}
+
+
+/* ---------------- Registry & payment ---------------- */
+
+function ItemsPanel({ state, refresh, api }) {
+  const { items, config } = state;
+  const surpriseItem = items.find((item) => item.wildcard);
+  const giftItems = items.filter((i) => !i.wildcard);
+  const tracked = giftItems.map((item) => {
+    let claimed = 0;
+    let funded = 0;
+    let pending = 0;
+    for (const claim of state.claims) {
+      if (claim.itemId !== item.id || claim.status === 'released') continue;
+      if (claim.path === 'A') claimed += Number(claim.qty) || 0;
+      if (claim.path === 'B') {
+        if (claim.status === 'pending') pending += Number(claim.cashAmount) || 0;
+        else funded += Number(claim.cashAmount) || 0;
+      }
+    }
+    const unitPrice = Number(item.priceSGD) || 0;
+    const needed = Number(item.needed) || 1;
+    const total = unitPrice * needed;
+    const covered = unitPrice * claimed + funded;
+    return {
+      ...item,
+      claimed,
+      funded,
+      pending,
+      total,
+      remaining: Math.max(0, total - covered),
+      full: claimed >= needed || covered >= total
+    };
+  });
+  const trackedSorted = [...tracked].sort((a, b) => {
+    if (a.full !== b.full) return a.full ? 1 : -1;
+    return (Number(a.priceSGD) || 0) - (Number(b.priceSGD) || 0);
+  });
+  const claimedUnits = tracked.reduce((sum, item) => sum + item.claimed, 0);
+  const allCashClaims = state.claims.filter((claim) => claim.status !== 'released' && claim.path === 'B');
+  const totalFunded = allCashClaims
+    .filter((claim) => claim.status !== 'pending')
+    .reduce((sum, claim) => sum + (Number(claim.cashAmount) || 0), 0);
+
+  const [editing, setEditing] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [extractMsg, setExtractMsg] = useState('');
+  const [surprise, setSurprise] = useState({
+    title: config.surpriseTitle || '',
+    note: config.surpriseNote || '',
+    image: surpriseItem?.image || ''
+  });
+  const [surpriseMsg, setSurpriseMsg] = useState('');
+  const [payment, setPayment] = useState({
+    paynowQR: config.paynowQR || '',
+    paynowPhone: config.paynowPhone || '',
+    paynowDefaultAmount: config.paynowDefaultAmount || 10
+  });
+  const [paymentMsg, setPaymentMsg] = useState('');
+  const [qrBusy, setQrBusy] = useState(false);
+
+  useEffect(() => {
+    setSurprise({
+      title: config.surpriseTitle || '',
+      note: config.surpriseNote || '',
+      image: surpriseItem?.image || ''
+    });
+  }, [config.surpriseTitle, config.surpriseNote, surpriseItem?.image]);
+
+  useEffect(() => {
+    setPayment({
+      paynowQR: config.paynowQR || '',
+      paynowPhone: config.paynowPhone || '',
+      paynowDefaultAmount: config.paynowDefaultAmount || 10
+    });
+  }, [config.paynowQR, config.paynowPhone, config.paynowDefaultAmount]);
+
+  const form = editing || {};
+  const setField = (key, value) => setEditing((current) => ({ ...current, [key]: value }));
+
+  const saveSurprise = async () => {
+    setErr('');
+    setSurpriseMsg('');
+    try {
+      await api.put('/config', {
+        surpriseTitle: surprise.title.trim(),
+        surpriseNote: surprise.note.trim()
+      });
+      if (surpriseItem) {
+        await api.put(`/items/${surpriseItem.id}`, { image: surprise.image || null });
+      }
+      await refresh();
+      setSurpriseMsg('Surprise card updated.');
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+
+  const savePayment = async () => {
+    setErr('');
+    setPaymentMsg('');
+    try {
+      await api.put('/config', {
+        paynowQR: payment.paynowQR.trim(),
+        paynowPhone: payment.paynowPhone.trim(),
+        paynowDefaultAmount: Number(payment.paynowDefaultAmount) || 10
+      });
+      await refresh();
+      setPaymentMsg('PayNow settings saved.');
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+
+  const uploadQr = async (file) => {
+    setErr('');
+    setQrBusy(true);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const res = await api.post('/upload', { name: file.name, data: dataUrl });
+      setPayment((current) => ({ ...current, paynowQR: res.url }));
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setQrBusy(false);
+    }
+  };
+
+  const uploadSurpriseImage = async (file) => {
+    if (!file) return;
+    setErr('');
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const res = await api.post('/upload', { name: file.name, data: dataUrl });
+      setSurprise((current) => ({ ...current, image: res.url }));
+    } catch (e) {
+      setErr(e.message);
+    }
+  };
+
+  const saveItem = async () => {
+    if (!form.title?.trim()) return setErr('Item name is required.');
+    setErr('');
+    setBusy(true);
+    try {
+      const payload = {
+        title: form.title.trim(),
+        category: form.category || 'stocking-stuffers',
+        image: form.image || null,
+        priceSGD: Number(form.priceSGD) || 0,
+        needed: form.id ? Math.max(1, Number(form.needed) || 1) : 1,
+        note: (form.note || '').trim(),
+        link: (form.link || '').trim() || null
+      };
+      if (editing?.id) await api.put(`/items/${editing.id}`, payload);
+      else await api.post('/items', payload);
+      setEditing(null);
+      setExtractMsg('');
+      refresh();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const extractProduct = async () => {
+    const url = (form.link || '').trim();
+    if (!url) return setErr('Paste a product URL first.');
+    setErr('');
+    setExtractMsg('');
+    setExtracting(true);
+    try {
+      const res = await api.post('/extract-product', { url });
+      setEditing((current) => ({
+        ...current,
+        title: res.title || current.title || '',
+        image: res.image || current.image || '',
+        priceSGD: res.priceSGD ?? current.priceSGD ?? 10,
+        link: res.url || current.link || url
+      }));
+      setExtractMsg('Product details filled. Check them before saving.');
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setExtracting(false);
+    }
   };
 
   const uploadImage = async (file) => {
@@ -141,213 +708,313 @@ function ItemsPanel({ state, refresh }) {
       fr.onerror = reject;
       fr.readAsDataURL(file);
     });
-    setErr('');
-    const res = await post('/api/admin/upload', { name: file.name, data: dataUrl });
+    const res = await api.post('/upload', { name: file.name, data: dataUrl });
     setField('image', res.url);
   };
 
+  const previewItem = editing
+    ? {
+        ...editing,
+        id: editing.id || 'preview',
+        priceSGD: Number(editing.priceSGD) || 0,
+        needed: Number(editing.needed) || 1,
+        claimedUnits: 0,
+        funded: 0,
+        wildcard: false
+      }
+    : null;
+
   return (
-    <section className="admin-panel">
-      <h2>🎁 Item Manager — Add / Edit / Reorder / Delete</h2>
-      {err && <div className="admin-error">⚠️ {err}</div>}
-      {!editing ? (
-        <>
-          <button type="button" className="btn-mini" onClick={() => setEditing({ title: '', category: 'stocking-stuffers', priceSGD: 0, needed: 1, image: '', note: '', link: '' })}>
-            ＋ Add new wishlist item
-          </button>
-          <table className="admin-table" style={{ marginTop: 16 }}>
-            <thead><tr><th>#</th><th>Item</th><th>Category</th><th>Est. price (internal)</th><th>Needed</th><th></th></tr></thead>
+    <section className="admin-panel"><h2>Registry &amp; contributions</h2>
+      <p className="admin-intro">Add a product link and auto-fill the card, then track claims and PayNow contributions below. Cards are ordered by price, with fully gifted items at the bottom.</p>
+
+      <div className="stat-row" style={{ marginTop: 16 }}>
+        <StatCard num={tracked.length} label="Registry Items" />
+        <StatCard num={claimedUnits} label="Gifted" />
+        <StatCard num={formatSGD(totalFunded)} label="Funded" />
+      </div>
+
+      {err && <div className="admin-error">{err}</div>}
+
+      <div className="admin-duo">
+        <div className="payment-settings">
+        <h3 className="admin-subhead">PayNow (optional)</h3>
+        <p className="field-hint" style={{ margin: '-4px 0 10px' }}>
+          Leave these blank if guests already know your PayNow details. They can still chip in and record the contribution.
+        </p>
+        <div className="form-grid">
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label className="field-label">QR code</label>
+            <div className="upload-row">
+              <input className="input" style={{ flex: 1 }} placeholder="/uploads/… or https://…" value={payment.paynowQR} onChange={(e) => setPayment({ ...payment, paynowQR: e.target.value })} />
+              <input type="file" accept="image/*" style={{ display: 'none' }} id="paynow-qr-file"
+                onChange={(e) => e.target.files?.[0] && uploadQr(e.target.files[0])} />
+              <label htmlFor="paynow-qr-file" className="btn-mini" style={{ cursor: 'pointer', display: 'inline-block' }}>{qrBusy ? 'Uploading…' : 'Upload QR'}</label>
+            </div>
+            {payment.paynowQR && <img className="paynow-qr-preview" src={assetUrl(payment.paynowQR)} alt="PayNow QR preview" />}
+          </div>
+          <div>
+            <label className="field-label" htmlFor="paynow-phone">Or PayNow phone number</label>
+            <input id="paynow-phone" className="input" value={payment.paynowPhone} onChange={(e) => setPayment({ ...payment, paynowPhone: e.target.value })} placeholder="e.g. 9123 4567" />
+          </div>
+          <div>
+            <label className="field-label" htmlFor="paynow-default">Default contribution (SGD)</label>
+            <input id="paynow-default" type="number" min="1" step="1" className="input" value={payment.paynowDefaultAmount} onChange={(e) => setPayment({ ...payment, paynowDefaultAmount: e.target.value })} />
+          </div>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <button type="button" className="btn-mini" onClick={savePayment}>Save PayNow</button>
+          {paymentMsg && <span className="admin-success">{paymentMsg}</span>}
+        </div>
+      </div>
+
+      <div className="surprise-editor"><span className="status-eyebrow">Permanent card</span>
+        <div className="form-grid" style={{ marginTop: 8 }}>
+          <div><label className="field-label" htmlFor="s-title">Card title</label><input id="s-title" className="input" value={surprise.title} onChange={(e) => setSurprise({ ...surprise, title: e.target.value })} placeholder="Surprise Us" /></div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label className="field-label" htmlFor="s-note">Preferred items / note shown to guests</label>
+            <textarea id="s-note" className="textarea" value={surprise.note} onChange={(e) => setSurprise({ ...surprise, note: e.target.value })} placeholder="e.g. We’d love books, bath essentials or anything soft. Or chip in via PayNow and we’ll pick something lovely." />
+          </div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label className="field-label">Card photo</label>
+            <div className="upload-row">
+              <input className="input" style={{ flex: 1 }} placeholder="/uploads/… or https://…" value={surprise.image || ''} onChange={(e) => setSurprise({ ...surprise, image: e.target.value })} />
+              <input type="file" accept="image/*" style={{ display: 'none' }} id="surprise-photo"
+                onChange={(e) => e.target.files?.[0] && uploadSurpriseImage(e.target.files[0])} />
+              <label htmlFor="surprise-photo" className="btn-mini" style={{ cursor: 'pointer', display: 'inline-block' }}>Upload photo</label>
+            </div>
+            {surprise.image && <img className="surprise-card-photo-preview" src={assetUrl(surprise.image)} alt="Surprise card preview" />}
+          </div>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <button type="button" className="btn-mini" onClick={saveSurprise}>Save Surprise card</button>
+          {surpriseMsg && <span className="admin-success">{surpriseMsg}</span>}
+        </div>
+      </div>
+      </div>
+
+      <div className="panel-heading-row" style={{ marginTop: 18 }}>
+        <h3 className="admin-subhead">Registry items</h3>
+        <button type="button" className="btn-mini" onClick={() => { setEditing({ title: '', priceSGD: 10, needed: 1, image: '', note: '', link: '' }); setExtractMsg(''); setErr(''); }}>
+          + Add item
+        </button>
+      </div>
+
+      {editing && (
+        <form className="item-editor" onSubmit={(e) => { e.preventDefault(); saveItem(); }}>
+          <h3 className="admin-subhead">{editing.id ? `Editing: ${editing.title}` : 'New registry item'}</h3>
+          <div className="item-editor-layout">
+            <div>
+              <label className="field-label" htmlFor="i-link">Product URL</label>
+              <div className="upload-row">
+                <input id="i-link" className="input" style={{ flex: 1 }} placeholder="Paste a Shopee, store or product link" value={form.link || ''} onChange={(e) => setField('link', e.target.value)} />
+                <button type="button" className="btn-mini" onClick={extractProduct} disabled={extracting}>
+                  {extracting ? 'Extracting…' : 'Auto-fill with AI'}
+                </button>
+              </div>
+              {extractMsg && <p className="field-hint" style={{ color: 'var(--forest)' }}>{extractMsg}</p>}
+
+              <div className="form-grid" style={{ marginTop: 12 }}>
+                <div><label className="field-label" htmlFor="i-title">Item name *</label><input id="i-title" className="input" value={form.title || ''} onChange={(e) => setField('title', e.target.value)} required /></div>
+                <div>
+                  <label className="field-label" htmlFor="i-price">Lowest unit price (SGD)</label>
+                  <input id="i-price" type="number" step="0.01" min="0" className="input" value={form.priceSGD ?? ''} onChange={(e) => setField('priceSGD', e.target.value)} />
+                  <div className="quick-cash-row" style={{ marginTop: 6 }}>
+                    {[1, 5, 10, 20, 50].map((amount) => (
+                      <button key={amount} type="button" className={`chip ${Number(form.priceSGD) === amount ? 'active' : ''}`} onClick={() => setField('priceSGD', amount)}>${amount}</button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ marginTop: 12 }}>
+                <label className="field-label" htmlFor="i-note">Parent note (shown on card)</label>
+                <textarea id="i-note" className="textarea" value={form.note || ''} onChange={(e) => setField('note', e.target.value)} />
+              </div>
+
+              <div style={{ marginTop: 12 }}>
+                <label className="field-label">Image — auto-filled, paste a URL or upload</label>
+                <div className="upload-row"><input className="input" style={{ flex: 1 }} placeholder="/uploads/… or https://…" value={form.image || ''} onChange={(e) => setField('image', e.target.value)} />
+                  <input type="file" accept="image/*" style={{ display: 'none' }} id="i-file"
+                    onChange={(e) => e.target.files?.[0] && uploadImage(e.target.files[0])} />
+                  <label htmlFor="i-file" className="btn-mini" style={{ cursor: 'pointer', display: 'inline-block' }}>Upload file</label>
+                </div>
+              </div>
+
+              <p className="field-hint">Each new card starts as one item. The public registry sorts by lowest unit price.</p>
+              <div style={{ marginTop: 14 }}>
+                <button type="submit" className="btn-mini" disabled={busy}>{busy ? 'Saving…' : 'Save item'}</button>{' '}
+                <button type="button" className="btn-ghost" style={{ padding: '7px 13px', fontSize: '0.82rem' }} onClick={() => setEditing(null)}>Cancel</button>
+              </div>
+            </div>
+
+            <aside className="item-preview">
+              <span className="status-eyebrow">Guest card preview</span>
+              {previewItem ? (
+                <div className="item-preview-card">
+                  <WishCard item={previewItem} claimed={false} onGift={() => {}} />
+                </div>
+              ) : null}
+            </aside>
+          </div>
+        </form>
+      )}
+
+      <div className="table-scroll" style={{ marginTop: 14 }}><table className="admin-table"><thead><tr><th>#</th><th>Item</th><th>Unit value</th><th>Quantity</th><th>Claimed</th><th>Funded</th><th></th></tr></thead>
+          <tbody>
+            {trackedSorted.map((item, index) => (
+              <tr key={item.id} className={item.full ? 'fully-gifted' : ''}>
+                <td>{index + 1}</td>
+                <td><strong>{item.title}</strong>
+                  {item.image && <div style={{ fontSize: '0.7rem', color: 'var(--muted)' }}>image set</div>}
+                  {item.link && <div style={{ fontSize: '0.7rem', color: 'var(--muted)' }}>product link</div>}
+                </td>
+                <td>{formatSGD(item.priceSGD)}</td>
+                <td>×{item.needed}</td>
+                <td>{item.claimed} of {item.needed}</td>
+                <td>
+                  {formatSGD(item.funded)}
+                  {item.pending > 0 && <div className="dev-sub">+{formatSGD(item.pending)} pending</div>}
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  <button type="button" onClick={() => setEditing({ ...item })}>Edit</button>
+                  <button type="button" className="danger" style={{ marginLeft: 4 }}
+                    onClick={() => { if (window.confirm(`Delete "${item.title}"?`)) api.del(`/items/${item.id}`).then(refresh); }}>Delete</button>
+                </td>
+              </tr>
+            ))}
+            {!tracked.length && (
+              <tr><td colSpan={7}><p className="empty-note">No registry items yet — the Surprise card is still open for contributions.</p></td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+
+/* ---------------- Wishes ---------------- */
+
+function WishesPanel({ wishes, refresh, api }) {
+  const boy = wishes.filter((w) => w.vote === 'boy').length;
+  const girl = wishes.filter((w) => w.vote === 'girl').length;
+  const birthdays = wishes.filter((w) => w.predictedBirthday).length;
+
+  const remove = async (wish) => {
+    if (!window.confirm('Delete this wish? This can’t be undone.')) return;
+    await api.del(`/wishes/${wish.id}`);
+    refresh();
+  };
+
+  return (
+    <section className="admin-panel"><h2>Wishes collected</h2>
+      <p className="admin-intro">A read-only view of every wish sent to the registry. Wish form wording and guess options live in Settings.</p>
+
+      <div className="stat-row">
+        <StatCard num={wishes.length} label="Wishes sent" />
+        <StatCard num={boy} label="Team Boy" tone="boy" />
+        <StatCard num={girl} label="Team Girl" tone="girl" />
+        <StatCard num={birthdays} label="Birthday guesses" />
+      </div>
+
+      {wishes.length ? (
+        <div className="table-scroll"><table className="admin-table"><thead><tr><th>From</th><th>Wish</th><th>Guess</th><th>Date</th><th></th></tr></thead>
             <tbody>
-              {items.map((item, index) => (
-                <tr key={item.id}>
-                  <td>{index + 1}</td>
+              {wishes.map((wish) => (
+                <tr key={wish.id}>
+                  <td><strong>{wish.name || 'A little secret'}</strong></td>
+                  <td style={{ maxWidth: 340, fontSize: '0.84rem' }}>{wish.message}</td>
                   <td>
-                    <strong>{item.title}</strong>
-                    {item.wildcard && <span className="tag gold" style={{ marginLeft: 8 }}>Wildcard</span>}
-                    {item.image && <div style={{ fontSize: '0.7rem', color: 'var(--muted)' }}>🖼 image set</div>}
+                    {wish.vote && <span className={`tag ${wish.vote}`}>{wish.vote === 'boy' ? 'Team Boy' : 'Team Girl'}</span>}
+                    {wish.predictedBirthday && <div style={{ marginTop: 4 }}><span className="tag date">Predict Birthday: {formatDate(wish.predictedBirthday)}</span></div>}
                   </td>
-                  <td style={{ fontSize: '0.82rem' }}>{item.category}</td>
-                  <td>{item.priceSGD != null ? `$${Number(item.priceSGD).toFixed(2)}` : '—'}</td>
-                  <td>×{item.needed}</td>
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    <button type="button" title="Move up" onClick={() => moveItem(index, -1)}>↑</button>
-                    <button type="button" title="Move down" onClick={() => moveItem(index, +1)}>↓</button>
-                    <button type="button" style={{ marginLeft: 6 }} onClick={() => setEditing({ ...item })}>✏️ Edit</button>
-                    <button type="button" className="danger" style={{ marginLeft: 4 }}
-                      onClick={() => { if (window.confirm(`Delete "${item.title}"?`)) del(`/api/admin/items/${item.id}`).then(refresh); }}>🗑 Delete</button>
-                  </td>
+                  <td style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>{new Date(wish.createdAt).toLocaleString('en-GB')}</td>
+                  <td><button type="button" className="danger" onClick={() => remove(wish)}>Delete</button></td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </>
+        </div>
       ) : (
-        <form style={{ marginTop: 8 }} onSubmit={(e) => { e.preventDefault(); saveItem(); }}>
-          <h3 style={{ fontFamily: 'var(--font-display)', color: 'var(--forest)', fontSize: '1.05rem' }}>{editing?.id ? `Editing: ${editing.title}` : 'New item'}</h3>
-          <div className="form-grid">
-            <div><label className="field-label" htmlFor="i-title">Title *</label><input id="i-title" className="input" value={form.title || ''} onChange={(e) => setField('title', e.target.value)} required /></div>
-            <div><label className="field-label" htmlFor="i-cat">Category</label>
-              <select id="i-cat" className="select" value={form.category} onChange={(e) => setField('category', e.target.value)}>
-                {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-              </select></div>
-            <div><label className="field-label" htmlFor="i-price">Est. price (SGD — internal, used for PayNow caps)</label><input id="i-price" type="number" step="0.01" min="0" className="input" value={form.priceSGD ?? ''} onChange={(e) => setField('priceSGD', e.target.value)} /></div>
-            <div><label className="field-label" htmlFor="i-needed">Needed qty</label><input id="i-needed" type="number" min="1" className="input" value={form.needed ?? 1} onChange={(e) => setField('needed', e.target.value)} /></div>
-            <div><label className="field-label" htmlFor="i-link">Store link (optional)</label><input id="i-link" className="input" placeholder="https://…" value={form.link || ''} onChange={(e) => setField('link', e.target.value)} /></div>
-          </div>
-          <div style={{ marginTop: 12 }}>
-            <label className="field-label" htmlFor="i-note">Parent note (shown on card)</label>
-            <textarea id="i-note" className="textarea" value={form.note || ''} onChange={(e) => setField('note', e.target.value)} />
-          </div>
-          <div style={{ marginTop: 12 }}>
-            <label className="field-label">Image — paste URL or upload a file</label>
-            <div className="upload-row">
-              <input className="input" style={{ flex: 1 }} placeholder="/uploads/… or https://…" value={form.image || ''} onChange={(e) => setField('image', e.target.value)} />
-              <input type="file" accept="image/*" style={{ display: 'none' }} id="i-file"
-                onChange={(e) => e.target.files?.[0] && uploadImage(e.target.files[0])} />
-              <label htmlFor="i-file" className="btn-mini" style={{ cursor: 'pointer', display: 'inline-block' }}>📤 Upload file</label>
-            </div>
-          </div>
-          <label className="check-row" style={{ marginTop: 8 }}>
-            <input type="checkbox" checked={!!form.wildcard} onChange={(e) => setField('wildcard', e.target.checked)} />
-            <span>Wildcard card (Dealer’s Choice — pinned at top, never locked)</span>
-          </label>
-          <div style={{ marginTop: 14 }}>
-            <button type="submit" className="btn-mini" disabled={busyLocal}>{busyLocal ? 'Saving…' : '💾 Save item'}</button>{' '}
-            <button type="button" className="admin-actions-btn" style={{ marginLeft: 8, border: '1.5px solid var(--line)', borderRadius: 10, padding: '7px 13px', fontWeight: 700 }}
-              onClick={() => setEditing(null)}>Cancel</button>
-          </div>
-        </form>
+        <p className="empty-note">No wishes yet — share the link and watch the collection grow.</p>
       )}
     </section>
   );
 }
 
-/* ---------------- Contributions & PayNow Tracker ---------------- */
+/* ---------------- Event & RSVPs ---------------- */
 
-function ClaimsPanel({ state, refresh }) {
-  const { claims, items } = state;
-  const itemById = Object.fromEntries(items.map((i) => [i.id, i]));
-  const pendingCash = claims.filter((c) => c.status === 'pending' && c.path === 'B').reduce((s, c) => s + (Number(c.cashAmount) || 0), 0);
-
-  const act = async (id, action) => {
-    await patch(`/api/admin/claims/${id}`, { action });
+function EventPanel({ rsvps, summary, refresh, api }) {
+  const remove = async (rsvp) => {
+    if (!window.confirm(`Remove the RSVP from ${rsvp.name}?`)) return;
+    await api.del(`/rsvps/${rsvp.id}`);
     refresh();
   };
 
-  const removeClaim = async (id) => {
-    if (window.confirm('Remove this claim? It will return to the pool.')) return;
-    act(id, 'delete');
-  };
-
   return (
-    <section className="admin-panel">
-      <h2>💰 Contributions & PayNow Tracker</h2>
+    <section className="admin-panel"><h2>Event &amp; RSVPs collected</h2>
+      <p className="admin-intro">A read-only view of your celebration replies. Event details and RSVP settings live in Settings.</p>
+
       <div className="stat-row">
-        <StatCard num={claims.filter((c) => c.status === 'pending').length} label="Pending verification" />
-        <StatCard num={`$${pendingCash.toFixed(2)}`} label="Unverified cash" />
-        <StatCard num={claims.filter((c) => c.status === 'approved').length} label="Approved claims" />
-        <StatCard num={claims.length} label="Total contributions" />
+        <StatCard num={summary.yes} label="Attending" />
+        <StatCard num={summary.no} label="Not attending" />
       </div>
 
-      {claims.length ? (
-        <table className="admin-table">
-          <thead><tr><th>Item</th><th>From</th><th>Gifted</th><th>Status</th><th>Date</th><th></th></tr></thead>
-          <tbody>
-            {claims.map((c) => {
-              const item = itemById[c.itemId];
-              return (
-                <tr key={c.id}>
-                  <td><strong>{item?.title || c.itemId}</strong>{item?.wildcard && <span className="tag gold">✨</span>}</td>
-                  <td>{c.guestName || <em style={{ color: 'var(--muted)' }}>anonymous</em>}<div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>{c.wish ? `“${c.wish.slice(0, 40)}”` : ''}</div></td>
-                  <td>{c.path === 'A' ? <span className="tag green">📦 {c.qty} unit(s){c.buyElsewhere ? ' (brought)' : ''}</span>
-                    : <span className="tag gold">💝 ${Number(c.cashAmount).toFixed(2)} PayNow</span>}</td>
-                  <td>{c.status === 'pending' ? <span className="tag pending">⏳ Pending</span> : c.status === 'approved' ? <span className="tag green">✅ Approved</span> : <span className="tag red">Released</span>}</td>
-                  <td style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>{new Date(c.createdAt).toLocaleString('en-GB')}</td>
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    {c.status === 'pending' && c.path === 'B' && <button type="button" onClick={() => act(c.id, 'verify')}>✅ Verify</button>}
-                    {c.status !== 'released' && <button type="button" className="danger" onClick={() => removeClaim(c.id)}>Release / Delete</button>}
-                  </td>
+      {rsvps.length ? (
+        <div className="table-scroll"><table className="admin-table"><thead><tr><th>Name</th><th>Response</th><th>Pax</th><th>Note</th><th>Date</th><th></th></tr></thead>
+            <tbody>
+              {rsvps.map((rsvp) => (
+                <tr key={rsvp.id}>
+                  <td><strong>{rsvp.name}</strong></td>
+                  <td>{rsvp.attending === 'yes' ? <span className="tag green">Attending</span> : <span className="tag gold">Regrets</span>}</td>
+                  <td>{rsvp.attending === 'yes' ? rsvp.pax : '—'}</td>
+                  <td style={{ maxWidth: 260, fontSize: '0.82rem' }}>{rsvp.note || '—'}</td>
+                  <td style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>{new Date(rsvp.createdAt).toLocaleString('en-GB')}</td>
+                  <td><button type="button" className="danger" onClick={() => remove(rsvp)}>Delete</button></td>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : (
-        <p className="empty-note">No contributions yet — thank you to everyone who chips in! 💛</p>
+        <p className="empty-note">No RSVPs yet — they’ll appear here as soon as guests reply.</p>
       )}
     </section>
   );
 }
 
-/* ---------------- Event Settings ---------------- */
+/* ---------------- Shared admin banner ---------------- */
 
-function EventPanel({ config, refresh }) {
-  const [form, setForm] = useState({
-    location: config.location || '', contact: config.contact || '', paynowUEN: config.paynowUEN || '',
-    eventDate: toLocalInput(config.eventDate), snowfallDefault: !!config.snowfallDefault, spoilerMode: !!config.spoilerMode
-  });
-  const [pw, setPw] = useState('');
-  const [msg, setMsg] = useState('');
+function ShareBanner({ config, slug }) {
+  const [copied, setCopied] = useState(false);
+  const publicUrl = `${window.location.origin}/r/${slug}`;
+  const message = buildShareMessage(config, publicUrl);
 
-  const save = async () => {
-    await put('/api/admin/config', {
-      location: form.location.trim(), contact: form.contact.trim(), paynowUEN: form.paynowUEN.trim(),
-      eventDate: fromLocalInput(form.eventDate), snowfallDefault: !!form.snowfallDefault, spoilerMode: !!form.spoilerMode
-    });
-    refresh();
-    setMsg('✅ Event details saved!');
-  };
-
-  const changePassword = async () => {
-    await put('/api/admin/config', { adminPassword: pw });
-    clearToken();
-    window.location.reload(); // forces re-login with the new token state
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch { /* clipboard unavailable */ }
   };
 
   return (
-    <section className="admin-panel">
-      <h2>⚙️ Event Details & Settings</h2>
-      {msg && <p style={{ fontWeight: 700, color: 'var(--forest)', margin: '0 0 14px' }}>{msg}</p>}
-
-      <div className="form-grid">
-        <div><label className="field-label" htmlFor="e-loc">Event location (shown on public page)</label><input id="e-loc" className="input" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></div>
-        <div><label className="field-label" htmlFor="e-contact">Contact (email/WhatsApp shown on footer)</label><input id="e-contact" className="input" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></div>
-        <div><label className="field-label" htmlFor="e-uen">PayNow UEN / number</label><input id="e-uen" className="input" value={form.paynowUEN} onChange={(e) => setForm({ ...form, paynowUEN: e.target.value })} /></div>
+    <div className="admin-share-banner">
+      <div className="admin-share-head">
+        <span className="status-eyebrow">Message to share</span>
+        <button type="button" className="btn-mini" onClick={copy}>{copied ? 'Copied' : 'Copy message'}</button>
       </div>
-
-      <div className="form-grid" style={{ marginTop: 12 }}>
-        <div><label className="field-label" htmlFor="e-event">Event date & time (SGT — internal record only)</label><input id="e-event" type="datetime-local" className="input" value={form.eventDate} onChange={(e) => setForm({ ...form, eventDate: e.target.value })} /></div>
-      </div>
-
-      <div style={{ marginTop: 16 }}>
-        <label className="check-row">
-          <input type="checkbox" checked={form.snowfallDefault} onChange={(e) => setForm({ ...form, snowfallDefault: e.target.checked })} />
-          <span>❄️ Snowfall on by default (guests can still toggle it off)</span>
-        </label>
-        <label className="check-row">
-          <input type="checkbox" checked={form.spoilerMode} onChange={(e) => setForm({ ...form, spoilerMode: e.target.checked })} />
-          <span>🎁 Surprise Mode — hide gift details & contributor names on the public site</span>
-        </label>
-      </div>
-
-      <button type="button" className="btn-mini" style={{ marginTop: 14 }} onClick={save}>💾 Save settings</button>
-
-      <div style={{ marginTop: 26, borderTop: '1px solid #EDE7DB', paddingTop: 18 }}>
-        <h3 style={{ fontFamily: 'var(--font-display)', color: 'var(--forest)', fontSize: '1.05rem' }}>🔒 Change admin password</h3>
-        <input type="password" className="input" placeholder="New password (min 4 chars)" value={pw} onChange={(e) => setPw(e.target.value)} style={{ maxWidth: 260 }} />{' '}
-        <button type="button" className="btn-mini" disabled={pw.length < 4} onClick={changePassword}>Change</button>
-        <p style={{ fontSize: '0.78rem', color: 'var(--muted)', margin: '6px 0 0' }}>You’ll be signed out automatically after changing it.</p>
-      </div>
-    </section>
+      <textarea className="textarea admin-share-text" readOnly rows={5} value={message} />
+    </div>
   );
 }
 
 /* ---------------- small bits ---------------- */
 
-function StatCard({ num, label }) {
+function StatCard({ num, label, tone }) {
   return (
-    <div className="stat-card">
-      <span className="num">{num}</span>
+    <div className={`stat-card${tone ? ` ${tone}` : ''}`}><span className="num">{num}</span>
       <span className="lab">{label}</span>
     </div>
   );
@@ -367,4 +1034,14 @@ function fromLocalInput(value) {
   if (!value) return '';
   const base = value.length === 16 ? `${value}:00` : value; // normalize to seconds
   return `${base}+08:00`;
+}
+
+/** ISO/date -> YYYY-MM-DD for date inputs. */
+function toDateInput(value) {
+  if (!value) return '';
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return String(value).slice(0, 10);
+  const d = new Date(ms + 8 * 3600e3);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
