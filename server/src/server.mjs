@@ -1390,6 +1390,7 @@ app.put('/api/developer/suggested-lists', (req, res) => {
   if (incoming.length > 20) return res.status(400).json({ error: 'Keep the number of standard registry lists under 20.' });
 
   const lists = [];
+  const seenListIds = new Set();
   for (const [listIndex, rawList] of incoming.entries()) {
     const rawItems = Array.isArray(rawList?.items) ? rawList.items : [];
     if (rawItems.length > 100) return res.status(400).json({ error: 'Keep each suggested list under 100 items.' });
@@ -1409,8 +1410,11 @@ app.put('/api/developer/suggested-lists', (req, res) => {
       });
     }
     const fallbackId = listIndex === 0 ? DEFAULT_SUGGESTED_LIST_ID : `registry-list-${listIndex + 1}`;
+    let id = cleanText(rawList?.id, 80).toLowerCase().replace(/[^a-z0-9-]/g, '-') || fallbackId;
+    while (seenListIds.has(id)) id = `${id}-${listIndex + 1}`;
+    seenListIds.add(id);
     lists.push({
-      id: cleanText(rawList?.id, 80).toLowerCase().replace(/[^a-z0-9-]/g, '-') || fallbackId,
+      id,
       label: cleanText(rawList?.label, 80) || `Registry list ${listIndex + 1}`,
       items
     });
