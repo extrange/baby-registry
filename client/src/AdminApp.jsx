@@ -679,6 +679,7 @@ function ItemsPanel({ state, refresh, api }) {
   const [busy, setBusy] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractMsg, setExtractMsg] = useState('');
+  const [extractError, setExtractError] = useState('');
   const [surprise, setSurprise] = useState({
     title: config.surpriseTitle || '',
     note: config.surpriseNote || '',
@@ -829,9 +830,12 @@ function ItemsPanel({ state, refresh, api }) {
 
   const extractProduct = async () => {
     const url = (form.link || '').trim();
-    if (!url) return setErr('Paste a product URL first.');
+    if (!url) {
+      return setExtractError('Paste a product URL first, or fill in the item details manually below.');
+    }
     setErr('');
     setExtractMsg('');
+    setExtractError('');
     setExtracting(true);
     try {
       const res = await api.post('/extract-product', { url });
@@ -844,7 +848,10 @@ function ItemsPanel({ state, refresh, api }) {
       }));
       setExtractMsg('Product details refreshed. Check them before saving.');
     } catch (e) {
-      setErr(e.message);
+      const message = e.message || 'Could not auto-fill this product.';
+      setExtractError(message.includes('manual')
+        ? message
+        : `${message} Fill in the item name, price and image manually below.`);
     } finally {
       setExtracting(false);
     }
@@ -1012,7 +1019,7 @@ function ItemsPanel({ state, refresh, api }) {
           <button type="button" className="btn-mini" onClick={downloadItemsCsv} disabled={!trackedSorted.length}>Download CSV</button>
           <button type="button" className="btn-ghost" style={{ padding: '7px 13px', fontSize: '0.82rem', color: 'var(--berry)' }}
             onClick={deleteAllItems} disabled={!giftItems.length || busy}>Delete all</button>
-          <button type="button" className="btn-mini" onClick={() => { setEditing({ title: '', priceSGD: 10, needed: 1, image: '', note: '', link: '' }); setExtractMsg(''); setErr(''); }}>
+          <button type="button" className="btn-mini" onClick={() => { setEditing({ title: '', priceSGD: 10, needed: 1, image: '', note: '', link: '' }); setExtractMsg(''); setExtractError(''); setErr(''); }}>
             + Add item
           </button>
         </div>
@@ -1025,12 +1032,13 @@ function ItemsPanel({ state, refresh, api }) {
             <div>
               <label className="field-label" htmlFor="i-link">Product URL</label>
               <div className="upload-row">
-                <input id="i-link" className="input" style={{ flex: 1 }} placeholder="Paste a Shopee, store or product link" value={form.link || ''} onChange={(e) => setField('link', e.target.value)} />
+                <input id="i-link" className="input" style={{ flex: 1 }} placeholder="Paste a Shopee, store or product link" value={form.link || ''} onChange={(e) => { setField('link', e.target.value); setExtractMsg(''); setExtractError(''); }} />
                 <button type="button" className="btn-mini" onClick={extractProduct} disabled={extracting}>
                   {extracting ? 'Extracting…' : 'Auto-fill with AI'}
                 </button>
               </div>
               {extractMsg && <p className="field-hint" style={{ color: 'var(--forest)' }}>{extractMsg}</p>}
+              {extractError && <p className="field-hint field-hint-error">{extractError}</p>}
 
               <div className="form-grid" style={{ marginTop: 12 }}>
                 <div><label className="field-label" htmlFor="i-title">Item name *</label><input id="i-title" className="input" value={form.title || ''} onChange={(e) => setField('title', e.target.value)} required /></div>
@@ -1095,7 +1103,7 @@ function ItemsPanel({ state, refresh, api }) {
                   {item.pending > 0 && <div className="dev-sub">+{formatSGD(item.pending)} pending</div>}
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  <button type="button" onClick={() => setEditing({ ...item })}>Edit</button>
+                  <button type="button" onClick={() => { setEditing({ ...item }); setExtractMsg(''); setExtractError(''); }}>Edit</button>
                   <button type="button" className="danger" style={{ marginLeft: 4 }}
                     onClick={() => { if (window.confirm(`Delete "${item.title}"?`)) api.del(`/items/${item.id}`).then(refresh); }}>Delete</button>
                 </td>
