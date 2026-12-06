@@ -1028,6 +1028,9 @@ app.post('/api/registries/:slug/admin/items', requireTenantAdmin, asyncRoute(asy
       link: fields.link || null,
       wildcard: false
     };
+    if (draft.items.some((row) => row.id === entry.id)) {
+      throw new ApiError(400, 'An item with that id already exists.');
+    }
     draft.items.push(entry);
     return entry;
   });
