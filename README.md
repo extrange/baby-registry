@@ -74,12 +74,15 @@ Sign in at `/r/:slug/admin` with that registry’s admin password.
 
 ## Data & security
 
-- `server/data/store.json` is untracked. Shape:
-  `{ meta: { developerPasswordHash }, registries: { [slug]: { ... } } }`
+- Data lives in PostgreSQL. The schema is versioned in `server/migrations/`
+  and applied automatically on API start.
+- `server/data/store.json` is only a legacy import source now; it is not read
+  or written at runtime.
 - Passwords are hashed with salted **scrypt**. Legacy sha256 admin hashes are
   verified and upgraded on successful sign-in.
 - Session tokens are random, scoped (`visitor`, `admin`, `developer`), expire
-  after 24 hours, and live in `sessionStorage` in the browser.
+  after 24 hours, and are stored in Postgres as SHA-256 hashes. The browser
+  keeps the raw token in `sessionStorage`.
 - Registry admin tokens only work for their own slug. The developer token can
   access any tenant admin by design.
 - Gift cards show the lowest unit price, rounded to whole dollars for display,
@@ -91,26 +94,46 @@ Sign in at `/r/:slug/admin` with that registry’s admin password.
 
 ## Local development
 
-Node ≥ 20 (the runtime image is node:24-alpine).
+Node ≥ 20 (the runtime image is node:24-alpine) and Docker.
 
 ```sh
-npm ci && npm --prefix client ci
+npm ci
+npm --prefix server ci
+npm --prefix client ci
+
+# Start a local Postgres (or use `docker compose up db`)
+docker run --rm -d --name cherishwish-db \
+  -e POSTGRES_USER=cherishwish \
+  -e POSTGRES_PASSWORD=devpass \
+  -e POSTGRES_DB=cherishwish \
+  -p 127.0.0.1:5432:5432 postgres:18-alpine
+
+export DATABASE_URL=postgres://cherishwish:devpass@127.0.0.1:5432/cherishwish
 npm run dev        # vite on :5173, API on :3000 (proxied in vite.config.mjs)
 ```
 
-Open `http://localhost:5173/` to create a registry, `/developer` for the
-developer dashboard.
+Migrations run automatically when the API starts. Open
+`http://localhost:5173/` to create a registry, `/developer` for the developer
+dashboard.
+
+To import an existing JSON store locally:
+
+```sh
+node server/src/import-store.mjs --file server/data/store.json
+```
 
 ## Checks & hooks
 
 - `npm run lint` — ESLint flat config (`eslint.config.mjs`)
-- `npm test` — Vitest (`client/src/lib/helpers.test.js`,
-  `client/src/lib/theme.test.js`, `client/src/lib/share.test.js`,
-  `server/src/store.test.mjs`)
+- `npm test` — Vitest; database tests run when `TEST_DATABASE_URL` is set
 - `npm run check` — both
 - NixOS / devenv users: `devenv up` gives a shell with node 22 and pre-commit;
   hooks (eslint, vitest, actionlint, gitleaks, hygiene checks) install on shell
   entry via cachix/git-hooks.nix, and `devenv test` runs them all.
+
+```sh
+TEST_DATABASE_URL=postgres://cherishwish:devpass@127.0.0.1:5432/cherishwish npm test
+```
 
 ## Deployment topology
 
@@ -126,8 +149,9 @@ Two independent artifacts:
 2. **Backend — Docker image** at `ghcr.io/extrange/baby-registry`:
    `.github/workflows/docker-image.yml` builds on every push to `main` using
    the root `Dockerfile`. It serves the API at `https://api.cherishwish.com`,
-   which is a Cloudflare-proxied CNAME to the backend host. Bind-mount
-   `server/data` (store.json) and `server/uploads`, and set
+   which is a Cloudflare-proxied CNAME to the backend host. Run it with
+   `compose.yaml`, which also starts PostgreSQL. Bind-mount `uploads/`, set
+   `DATABASE_URL`, and set
    `ALLOWED_ORIGINS=https://cherishwish.com,https://www.cherishwish.com` so the
    split frontend can call the API. Set `SMTP_URL` and `EMAIL_FROM` to enable
    admin email notifications; `PUBLIC_SITE_URL` defaults to
@@ -141,7 +165,8 @@ root-domain deployment. For a GitHub Pages project subpath, set
 
 ## Migration from the single-registry version
 
-On first boot with an old `store.json`, the app creates one registry:
+The JSON importer normalizes old stores before inserting them. An old
+single-registry store becomes one registry:
 
 - slug derived from the parent names (e.g. `aurora-elias`)
 - old admin password preserved and moved to the registry

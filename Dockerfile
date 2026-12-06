@@ -21,6 +21,7 @@ COPY --chown=node:node server/package.json server/package-lock.json ./server/
 RUN cd server && npm ci --omit=dev
 COPY --chown=node:node --from=build /app/client/dist ./client/dist
 COPY --chown=node:node server/src ./server/src
+COPY --chown=node:node server/migrations ./server/migrations
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

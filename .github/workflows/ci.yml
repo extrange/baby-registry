@@ -10,6 +10,20 @@ jobs:
   checks:
     name: Lint, tests & client build
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: cherishwish
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: cherishwish_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cherishwish -d cherishwish_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v5
 
@@ -20,11 +34,16 @@ jobs:
 
       - run: npm ci
 
+      - name: Install API dependencies
+        run: npm --prefix server ci
+
       - name: Lint (ESLint, zero warnings)
         run: npm run lint
 
-      - name: Unit tests (Vitest)
+      - name: Unit and database tests (Vitest)
         run: npm test
+        env:
+          TEST_DATABASE_URL: postgres://cherishwish:testpass@127.0.0.1:5432/cherishwish_test
 
       - name: Client build
         run: npm run build

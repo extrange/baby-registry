@@ -53,7 +53,8 @@ in
 
   enterShell = ''
     echo "devenv shell ready — node $(${pkgs.nodejs_22}/bin/node --version)"
-    echo "First time: npm ci && npm --prefix client ci"
+    echo "First time: npm ci && npm --prefix server ci && npm --prefix client ci"
+    echo "Database:   docker compose up -d db"
     echo "Hooks:      pre-commit run --all-files (or 'devenv test')"
   '';
 

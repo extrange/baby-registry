@@ -5,8 +5,9 @@
 - **Frontend:** GitHub Pages at `https://cherishwish.com`
 - **Backend:** Docker image `ghcr.io/extrange/baby-registry` served at
   `https://api.cherishwish.com` (Cloudflare-proxied CNAME to the backend host)
-- **Data:** persistent `server/data/store.json` and `server/uploads/` on the
-  backend host
+- **Database:** PostgreSQL 18 in a Docker Compose service on the backend host,
+  with a persistent `pgdata/` volume
+- **Uploads:** `uploads/` on the backend host
 
 The frontend and backend are separate origins. The backend allows the
 frontend origins through `ALLOWED_ORIGINS`, and the frontend resolves uploaded
@@ -73,27 +74,52 @@ echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-username> --password-stdin
 
 ## Backend deployment
 
-Example `docker-compose.yml`:
+The repository includes `compose.yaml` with the API and PostgreSQL. Copy
+`.env.example` to `.env`, set a strong `POSTGRES_PASSWORD`, then:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+The API runs migrations automatically on boot. Postgres is only reachable on
+the Compose network; it has no published port. Make sure the bind-mounted
+uploads directory is writable by the container user:
+
+```bash
+mkdir -p uploads
+sudo chown -R 1000:1000 uploads
+```
 
 ```yaml
 services:
-  cherish-wish:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cherishwish
+      POSTGRES_USER: cherishwish
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./pgdata:/var/lib/postgresql
+
+  app:
     image: ghcr.io/extrange/baby-registry:latest
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "127.0.0.1:3000:3000"
     environment:
-      NODE_ENV: production
-      PORT: 3000
-      DEVELOPER_PASSWORD: choose-a-strong-password
-      ALLOWED_ORIGINS: https://cherishwish.com,https://www.cherishwish.com
-      PUBLIC_SITE_URL: https://cherishwish.com
-      SMTP_URL: smtps://user:password@smtp.example.com:465
-      EMAIL_FROM: Cherish Wish <no-reply@cherishwish.com>
+      DATABASE_URL: postgres://cherishwish:${POSTGRES_PASSWORD}@db:5432/cherishwish
+      # ...other environment variables...
     volumes:
-      - ./data:/app/server/data
       - ./uploads:/app/server/uploads
 ```
+
+Use a URL-safe database password, or percent-encode special characters in
+`DATABASE_URL`.
 
 `SMTP_URL` is optional; without it the site still saves admin emails and the
 success page falls back to opening the owner’s mail app. Once it is set,
@@ -110,12 +136,40 @@ EMAIL_FROM=Cherish Wish <noreply@cherishwish.com>
 The same admin email is used for password recovery. Guests who provide an
 email receive a copy of their wish/RSVP/gift confirmation.
 
-`DEVELOPER_PASSWORD` only needs to be set on the first boot; it is hashed into
-`server/data/store.json`. Change it later from `/developer` if needed.
+`DEVELOPER_PASSWORD` only needs to be set when the database is first
+bootstrapped; it is hashed into the `app_settings` table. Change it later from
+`/developer` if needed.
 
-To carry over the registries from an existing machine, copy its
-`server/data/store.json` and `server/uploads/` into the mounted directories
-before starting the container.
+### One-time migration from `store.json`
+
+If the host has an existing JSON store, migrate it before the first app boot:
+
+```bash
+docker compose pull
+docker compose stop app
+
+# Put the legacy file next to compose.yaml, for example ./data/store.json
+docker compose run --rm \
+  -v "$PWD/data:/app/server/data:ro" \
+  app node server/src/import-store.mjs \
+  --file /app/server/data/store.json --dry-run
+
+docker compose run --rm \
+  -v "$PWD/data:/app/server/data:ro" \
+  app node server/src/import-store.mjs \
+  --file /app/server/data/store.json
+
+docker compose up -d
+```
+
+The importer validates the JSON, inserts everything in one transaction, and
+compares row counts before committing. If the database has already been
+bootstrapped, it refuses unless `--replace` is passed. `--replace` deletes all
+existing database rows, so use it only during a planned cutover.
+
+Keep the original `server/data/store.json` and `uploads/` until the new
+deployment has been verified. Uploaded images are still served from the
+mounted `uploads/` directory; only the database moved.
 
 The container listens on port `3000`. Put your existing reverse proxy in
 front of it at `api.cherishwish.com` (and/or `main.nicholaslyz.com`), with
@@ -127,10 +181,34 @@ Verify:
 curl https://api.cherishwish.com/api/health
 # {"ok":true}
 
+curl https://api.cherishwish.com/api/suggested-lists
+# "count":19 for the baby essentials list
+
 curl -H 'Origin: https://cherishwish.com' \
   -I https://api.cherishwish.com/api/health
 # Access-Control-Allow-Origin: https://cherishwish.com
 ```
+
+### Backups
+
+The Docker volume is not a backup. Run a nightly dump and copy it off-host:
+
+```bash
+mkdir -p backups
+docker compose exec -T db \
+  pg_dump -U cherishwish -Fc cherishwish \
+  > "backups/cherishwish-$(date +%F).dump"
+```
+
+Keep daily and weekly copies and test a restore occasionally:
+
+```bash
+docker compose exec -T db \
+  pg_restore -U cherishwish -d cherishwish --clean --if-exists \
+  < backups/cherishwish-2026-12-06.dump
+```
+
+Back up `uploads/` separately.
 
 ## Frontend build settings
 
@@ -160,6 +238,7 @@ The deployed `client/public/CNAME` is `cherishwish.com`.
 
 - Rotate the Cloudflare API token after setup — it was shared in chat.
 - Change the developer password away from the default.
-- Back up `data/store.json` and `uploads/`.
+- Back up the Postgres database and `uploads/`, and keep backups off-host.
+- Do not publish the Postgres port; only the app network should reach it.
 - Keep `/developer` and `/r/:slug/admin` behind HTTPS only.
 - Do not expose port `3000` publicly; keep it behind the reverse proxy.

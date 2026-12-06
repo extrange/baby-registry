@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cherishwish}
+      POSTGRES_USER: ${POSTGRES_USER:-cherishwish}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Deliberately no published port: only the app network can reach Postgres.
+
+  app:
+    image: ghcr.io/extrange/baby-registry:latest
+    build:
+      context: .
+      args:
+        VITE_PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-https://cherishwish.com}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-cherishwish}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-cherishwish}
+      DEVELOPER_PASSWORD: ${DEVELOPER_PASSWORD:-admin123}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://cherishwish.com,https://www.cherishwish.com}
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-https://cherishwish.com}
+      SMTP_URL: ${SMTP_URL:-}
+      EMAIL_FROM: ${EMAIL_FROM:-Cherish Wish <noreply@cherishwish.com>}
+    volumes:
+      - ./uploads:/app/server/uploads

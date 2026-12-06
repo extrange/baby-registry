@@ -1,8 +1,8 @@
 name: Build & push backend image
 
 # Builds the multi-stage Dockerfile (API + pre-built SPA bundle) and pushes it
-# to ghcr.io/extrange/baby-registry. Consumed by the compose service that will
-# live in core/ of the homelab repository, with bind-mounted persistent data.
+# to ghcr.io/extrange/baby-registry. Consumed by compose.yaml, which runs the
+# API alongside PostgreSQL and bind-mounts uploads/.
 
 on:
   push:

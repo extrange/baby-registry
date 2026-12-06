@@ -1,13 +1,10 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const SERVER_DIR = path.join(__dirname, '..');
-export const DATA_DIR = path.join(SERVER_DIR, 'data');
 export const UPLOAD_DIR = path.join(SERVER_DIR, 'uploads');
-export const STORE_PATH = path.join(DATA_DIR, 'store.json');
 
 export function sha256(str) {
   return crypto.createHash('sha256').update(String(str)).digest('hex');
@@ -114,7 +111,7 @@ export function uniqueRandomSlug(registries, base) {
   return uniqueSlug(registriesBySlug, root);
 }
 
-function defaultConfig() {
+export function defaultConfig() {
   return {
     /* Who the registry is for */
     motherName: '',
@@ -475,29 +472,4 @@ export function normalizeStore(store) {
 
 export function defaultStore() {
   return normalizeStore({ meta: defaultMeta(), registries: {} });
-}
-
-export function loadStore() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
-    const normalized = normalizeStore(parsed);
-    saveStore(normalized);
-    return normalized;
-  } catch (err) {
-    if (err.code === 'ENOENT') {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      const store = defaultStore();
-      saveStore(store);
-      console.log('[store] Created fresh multi-registry store.');
-      return store;
-    }
-    throw new Error(`Failed to read store at ${STORE_PATH}: ${err.message}`);
-  }
-}
-
-export function saveStore(store) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = STORE_PATH + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
-  fs.renameSync(tmp, STORE_PATH);
 }
