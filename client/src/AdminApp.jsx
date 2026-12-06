@@ -197,7 +197,7 @@ export default function AdminApp({ slug }) {
   }
 
   return (
-    <div className="admin-body"><header className="admin-bar"><span className="brand"><img className="brand-mark brand-mark-logo" src="/cherish-wish-logo.svg?v=wings2" alt="" aria-hidden="true" />Cherish Wish Admin</span>
+    <div className="admin-body"><header className="admin-bar"><span className="brand"><img className="brand-mark brand-mark-logo" src="/cherish-wish-logo.svg?v=wings2" alt="" aria-hidden="true" />Cherish Wish <span className="brand-suffix">Admin</span></span>
         <span className="admin-slug">/r/{slug}</span>
         <span className="header-spacer" /><a className="admin-top-link admin-top-link-primary" href={`${siteBase}/r/${encodeURIComponent(slug)}`}>Go to Registry</a>
       </header>
