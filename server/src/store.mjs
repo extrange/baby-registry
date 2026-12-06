@@ -349,6 +349,14 @@ export function normalizeRegistry(registry, fallbackSlug = 'our-baby') {
 }
 
 export const DEFAULT_SUGGESTED_LIST_ID = 'baby-essentials';
+export const SUGGESTED_LIST_SEED_VERSION = 2;
+
+const BABY_ESSENTIALS_V2_IDS = new Set([
+  'facecloth-burp-set',
+  'silicone-ball-teether',
+  'applecrumby-newborn-diapers',
+  'rotho-baby-bath-tub'
+]);
 
 export function defaultSuggestedLists() {
   return [
@@ -383,6 +391,19 @@ export function normalizeSuggestedLists(meta) {
   if (!meta.suggestedLists.some((list) => list.id === meta.defaultSuggestedListId)) {
     meta.defaultSuggestedListId = meta.suggestedLists[0].id;
   }
+  const seedVersion = Number(meta.suggestedListSeedVersion) || 1;
+  if (seedVersion < SUGGESTED_LIST_SEED_VERSION) {
+    const babyList = meta.suggestedLists.find((list) => list.id === DEFAULT_SUGGESTED_LIST_ID);
+    if (babyList) {
+      const existing = new Set((babyList.items || []).map((item) => item.id));
+      for (const item of seedItems()) {
+        if (BABY_ESSENTIALS_V2_IDS.has(item.id) && !existing.has(item.id)) {
+          babyList.items.push({ ...item });
+        }
+      }
+    }
+    meta.suggestedListSeedVersion = SUGGESTED_LIST_SEED_VERSION;
+  }
   delete meta.suggestedItems;
   return meta;
 }
@@ -392,6 +413,7 @@ export function defaultMeta() {
     developerPasswordHash: hashPassword(process.env.DEVELOPER_PASSWORD || DEVELOPER_PASSWORD_DEFAULT),
     suggestedLists: defaultSuggestedLists(),
     defaultSuggestedListId: DEFAULT_SUGGESTED_LIST_ID,
+    suggestedListSeedVersion: SUGGESTED_LIST_SEED_VERSION,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
   };

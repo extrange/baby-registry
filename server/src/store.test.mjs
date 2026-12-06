@@ -35,6 +35,7 @@ describe('standard suggested lists', () => {
     expect(meta.defaultSuggestedListId).toBe(DEFAULT_SUGGESTED_LIST_ID);
     expect(meta.suggestedLists).toHaveLength(1);
     expect(meta.suggestedLists[0].items).toHaveLength(19);
+    expect(meta.suggestedListSeedVersion).toBe(2);
   });
 
   it('migrates the old single suggestedItems array', () => {
@@ -43,6 +44,7 @@ describe('standard suggested lists', () => {
     expect(meta.suggestedItems).toBeUndefined();
     expect(meta.suggestedLists[0].id).toBe(DEFAULT_SUGGESTED_LIST_ID);
     expect(meta.suggestedLists[0].items[0].title).toBe('Kept item');
+    expect(meta.suggestedLists[0].items.some((item) => item.id === 'rotho-baby-bath-tub')).toBe(true);
   });
 });
 
